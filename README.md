@@ -69,8 +69,13 @@ entity states                       ── API ───▶  live updates on the
    that `/local/` is served.
 2. **Edit `bedside-1.yaml`**: set `api_key` (the ESPHome dashboard creates one when you add a
    device, or run `openssl rand -base64 32`) and `ha_url`, your Home Assistant address on the local network.
-   Wi-Fi comes from the ESPHome dashboard's secrets (`wifi_ssid`, `wifi_password`).
+   Wi-Fi comes from the ESPHome dashboard's secrets (`wifi_ssid`, `wifi_password`). Also add
+   `ap_password` there (at least 8 characters): it protects the fallback hotspot the screen
+   starts when it loses Wi-Fi.
 3. **Edit the JSON** with your own entities. See the [configuration reference](docs/CONFIG.md).
+   **Don't put anything private in it.** Files in `/config/www` are served without a login,
+   so if your Home Assistant is reachable from the internet, anyone with the address can read
+   the layout, including your entity names, door sensors and cameras.
 4. **Install** from the ESPHome dashboard. Use USB the first time, then install over the air.
    The first build takes a while.
 5. In **Settings > Devices & services > ESPHome > your screen > Configure**, turn on

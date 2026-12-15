@@ -41,6 +41,7 @@ wifi:
   password: !secret wifi_password
   ap:
     ssid: ${friendly_name} Fallback
+    password: !secret ap_password # fallback hotspot when Wi-Fi is lost (8+ characters)
 
 captive_portal:
 
