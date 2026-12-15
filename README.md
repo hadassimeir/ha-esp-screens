@@ -34,6 +34,14 @@ edit its JSON file. **No recompile and no reflash.**
 Made for the **Guition JC3248W535** (ESP32-S3, 16 MB flash, 8 MB PSRAM, 3.5" 320x480 AXS15231B
 QSPI display with capacitive touch), used in landscape (480x320).
 
+What I used:
+
+- **Screen**: "ESP32-S3 3.5-inch Capacitive Touch Screen Module IPS 320x480" (Guition JC3248W535)
+  from [AliExpress](https://th.aliexpress.com/item/1005013400967470.html).
+- **Enclosure**: 3D-printed
+  [Guition JC3248W535 3.5" Desk Case with Optional LED](https://makerworld.com/en/models/3463113-guition-jc3248w535-3-5-desk-case-with-optional-led)
+  from MakerWorld.
+
 Tested with ESPHome 2026.11 and LVGL 9.6 (esp-idf framework).
 
 ## How it works
@@ -128,3 +136,8 @@ with [`config/example.json`](config/example.json). They are in
 - The JSON must stay under about 7.9 KB, because that is what the flash cache holds.
 - Swipes are detected by the firmware itself, not by LVGL's gesture detector, so a swipe
   never counts as a tap.
+
+## License
+
+[MIT](LICENSE). The Material Design Icons font and the Montserrat font are downloaded at build
+time and keep their own licenses (Apache 2.0 and SIL Open Font License).
