@@ -1,0 +1,20 @@
+# One file like this per screen (bedside-1.yaml, bedside-2.yaml, ...).
+# Everything shared lives in bedside/bedside-common.yaml. What the screen shows comes from
+# the JSON file at config_url (in Home Assistant: /config/www/bedside/<name>.json).
+substitutions:
+  name: bedside-1
+  friendly_name: Bedside 1
+  # The API encryption key of this device (each device has its own; the ESPHome dashboard
+  # creates one when you add a device).
+  api_key: "REPLACE_WITH_YOUR_API_ENCRYPTION_KEY"
+  # Your Home Assistant address as the screen reaches it on the local network.
+  ha_url: http://homeassistant.local:8123
+  config_url: ${ha_url}/local/bedside/${name}.json
+
+# The ESPHome dashboard needs this block in the device file itself.
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+packages:
+  bedside: !include bedside/bedside-common.yaml

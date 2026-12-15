@@ -1,0 +1,1228 @@
+# Bedside screen firmware, shared by every bedside device.
+# Guition JC3248W535 (ESP32-S3, 3.5" 480x320 landscape, AXS15231B QSPI + touch).
+#
+# You should never need to edit this file to change what a screen shows. The pages,
+# their order and the Home Assistant entities come from the JSON file at ${config_url}.
+# Edit that file, then press "Reload screen config" on the device in Home Assistant.
+
+esphome:
+  includes:
+    - bedside/bedside.h
+    - bedside/camfeed.h
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+
+api:
+  encryption:
+    key: ${api_key}
+  on_client_connected:
+    - delay: 3s
+    - script.execute: fetch_config
+    - script.execute: fetch_forecast
+    - delay: 2s
+    - script.execute: fetch_calendar
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: ${friendly_name} Fallback
+
+captive_portal:
+
+http_request:
+  id: http
+  verify_ssl: false
+  timeout: 10s
+
+time:
+  - platform: homeassistant
+    id: ha_time
+
+# Needed so the firmware may subscribe to Home Assistant states at runtime.
+text_sensor:
+  - platform: homeassistant
+    id: ha_sun
+    entity_id: sun.sun
+    internal: true
+
+button:
+  - platform: template
+    name: Reload screen config
+    icon: mdi:refresh
+    on_press:
+      - script.execute: fetch_config
+  - platform: restart
+    name: Restart
+
+# ---------- Backlight ----------
+output:
+  - platform: ledc
+    pin: GPIO1
+    id: backlight_pwm
+
+light:
+  - platform: monochromatic
+    output: backlight_pwm
+    name: Backlight
+    id: backlight
+    restore_mode: ALWAYS_ON
+    default_transition_length: 400ms
+
+# ---------- Display (QSPI) ----------
+spi:
+  id: display_qspi
+  type: quad
+  clk_pin: 47
+  data_pins: [21, 48, 40, 39]
+
+display:
+  - platform: mipi_spi
+    id: main_display
+    model: JC3248W535
+    spi_id: display_qspi
+    cs_pin: 45
+    auto_clear_enabled: false
+    update_interval: never
+
+# ---------- Touch ----------
+i2c:
+  sda: 4
+  scl: 8
+  id: touch_bus
+
+touchscreen:
+  - platform: axs15231
+    id: main_touch
+    display: main_display
+    i2c_id: touch_bus
+    interrupt_pin: 3
+
+# ---------- Fonts ----------
+font:
+  - file:
+      type: web
+      url: https://raw.githubusercontent.com/JulietaUla/Montserrat/master/fonts/ttf/Montserrat-SemiBold.ttf
+    id: clock_60
+    size: 60
+    glyphs: "0123456789:-"
+  - file:
+      type: web
+      url: https://raw.githubusercontent.com/JulietaUla/Montserrat/master/fonts/ttf/Montserrat-SemiBold.ttf
+    id: clock_120
+    size: 120
+    glyphs: "0123456789:-"
+  # Tiles and small buttons can use any "Home Automation" icon of Material Design Icons
+  # (about 700, names in the README). The big 44 px size only has the short list below.
+  - file: &mdi
+      type: web
+      url: https://raw.githubusercontent.com/Templarian/MaterialDesign-Webfont/master/fonts/materialdesignicons-webfont.ttf
+    id: icon_24
+    size: 24
+    glyphs: &icon_glyphs_all
+      - "\U000F012C" # check
+      - "\U000F0B69" # camera-control
+      - "\U000F0108" # camera-switch
+      - "\U000F0D5D" # camera-outline
+      - "\U000F0104" # camera-iris
+      - "\U000F0BDC" # video-outline
+      - "\U000F05DF" # camera-off
+      - "\U000F034E" # map-marker
+      - "\U000F0E73" # arrow-left-right
+      - "\U000F0BB4" # pan
+      - "\U000F0335"
+      - "\U000F0769"
+      - "\U000F06B5"
+      - "\U000F08DD"
+      - "\U000F1051"
+      - "\U000F12BA"
+      - "\U000F091C"
+      - "\U000F1054"
+      - "\U000F0210"
+      - "\U000F001B"
+      - "\U000F0425"
+      - "\U000F07E7"
+      - "\U000F0502"
+      - "\U000F02E3"
+      - "\U000F081A"
+      - "\U000F00AC"
+      - "\U000F06D9"
+      - "\U000F033E"
+      - "\U000F04C3"
+      - "\U000F070D"
+      - "\U000F0F92"
+      - "\U000F097E"
+      - "\U000F02DC"
+      - "\U000F0F65"
+      - "\U000F14F7"
+      - "\U000F0209"
+      - "\U000F078F"
+      - "\U000F0450"
+      - "\U000F040A"
+      - "\U000F04DB"
+      - "\U000F00ED"
+      - "\U000F07AE"
+      - "\U000F0A72"
+      - "\U000F1904"
+      - "\U000F0084"
+      - "\U000F0D3E"
+      - "\U000F050F"
+      - "\U000F058E"
+      - "\U000F0717"
+      - "\U000F0374"
+      - "\U000F0415"
+      - "\U000F0599"
+      - "\U000F0594"
+      - "\U000F0595"
+      - "\U000F0590"
+      - "\U000F0597"
+      - "\U000F0596"
+      - "\U000F0593"
+      - "\U000F067E"
+      - "\U000F0598"
+      - "\U000F067F"
+      - "\U000F0591"
+      - "\U000F059D"
+      - "\U000F0592"
+      - "\U000F05D6"
+      - "\U000F0004"
+      - "\U000F0849"
+      - "\U000F0014"
+      - "\U000F0D43"
+      - "\U000F1099"
+      - "\U000F1466"
+      - "\U000F0D44"
+      - "\U000F1B57"
+      - "\U000F171E"
+      - "\U000F171F"
+      - "\U000F0BEA"
+      - "\U000F15C4"
+      - "\U000F15C5"
+      - "\U000F0030"
+      - "\U000F1C91"
+      - "\U000F1C92"
+      - "\U000F093D"
+      - "\U000F11B6"
+      - "\U000F1B87"
+      - "\U000F1B88"
+      - "\U000F068F"
+      - "\U000F1817"
+      - "\U000F1818"
+      - "\U000F1819"
+      - "\U000F0079"
+      - "\U000F007A"
+      - "\U000F007B"
+      - "\U000F007C"
+      - "\U000F007D"
+      - "\U000F007E"
+      - "\U000F007F"
+      - "\U000F0080"
+      - "\U000F0081"
+      - "\U000F0082"
+      - "\U000F0083"
+      - "\U000F0085"
+      - "\U000F0086"
+      - "\U000F0087"
+      - "\U000F0088"
+      - "\U000F0089"
+      - "\U000F008A"
+      - "\U000F008B"
+      - "\U000F0807"
+      - "\U000F0808"
+      - "\U000F0809"
+      - "\U000F080A"
+      - "\U000F080B"
+      - "\U000F080C"
+      - "\U000F080D"
+      - "\U000F080E"
+      - "\U000F080F"
+      - "\U000F0810"
+      - "\U000F0811"
+      - "\U000F0812"
+      - "\U000F19E5"
+      - "\U000F19E6"
+      - "\U000F008C"
+      - "\U000F008D"
+      - "\U000F008E"
+      - "\U000F008F"
+      - "\U000F0090"
+      - "\U000F0091"
+      - "\U000F0FD4"
+      - "\U000F0FD3"
+      - "\U000F08A0"
+      - "\U000F0FD2"
+      - "\U000F0FD1"
+      - "\U000F0099"
+      - "\U000F0FD0"
+      - "\U000F0FDB"
+      - "\U000F106D"
+      - "\U000F106E"
+      - "\U000F009A"
+      - "\U000F009C"
+      - "\U000F0CEB"
+      - "\U000F181A"
+      - "\U000F1A2B"
+      - "\U000F1A2C"
+      - "\U000F1011"
+      - "\U000F1A2D"
+      - "\U000F1A2E"
+      - "\U000F0E86"
+      - "\U000F0E8B"
+      - "\U000F17F9"
+      - "\U000F17FA"
+      - "\U000F05DC"
+      - "\U000F00E0"
+      - "\U000F0578"
+      - "\U000F1A2F"
+      - "\U000F1302"
+      - "\U000F0097"
+      - "\U000F188C"
+      - "\U000F0100"
+      - "\U000F17D2"
+      - "\U000F17D3"
+      - "\U000F05E2"
+      - "\U000F010B"
+      - "\U000F0B6C"
+      - "\U000F07AD"
+      - "\U000F0118"
+      - "\U000F0119"
+      - "\U000F078A"
+      - "\U000F001F"
+      - "\U000F011B"
+      - "\U000F185F"
+      - "\U000F1797"
+      - "\U000F1798"
+      - "\U000F18DD"
+      - "\U000F18DE"
+      - "\U000F17C7"
+      - "\U000F0F48"
+      - "\U000F1793"
+      - "\U000F0E97"
+      - "\U000F0165"
+      - "\U000F0166"
+      - "\U000F1020"
+      - "\U000F1A37"
+      - "\U000F109E"
+      - "\U000F109F"
+      - "\U000F1931"
+      - "\U000F1932"
+      - "\U000F181B"
+      - "\U000F1616"
+      - "\U000F181C"
+      - "\U000F181D"
+      - "\U000F198B"
+      - "\U000F1991"
+      - "\U000F0F46"
+      - "\U000F0F47"
+      - "\U000F1846"
+      - "\U000F1847"
+      - "\U000F1239"
+      - "\U000F095F"
+      - "\U000F1B1F"
+      - "\U000F1B20"
+      - "\U000F07C0"
+      - "\U000F01C5"
+      - "\U000F0FB0"
+      - "\U000F0960"
+      - "\U000F0AAC"
+      - "\U000F11B8"
+      - "\U000F11B9"
+      - "\U000F0A43"
+      - "\U000F081B"
+      - "\U000F1C93"
+      - "\U000F10AF"
+      - "\U000F081C"
+      - "\U000F181E"
+      - "\U000F181F"
+      - "\U000F1820"
+      - "\U000F12E6"
+      - "\U000F0869"
+      - "\U000F0F4A"
+      - "\U000F0F4B"
+      - "\U000F05F1"
+      - "\U000F0A48"
+      - "\U000F0208"
+      - "\U000F146C"
+      - "\U000F146D"
+      - "\U000F146E"
+      - "\U000F1A3A"
+      - "\U000F1470"
+      - "\U000F081D"
+      - "\U000F146F"
+      - "\U000F1471"
+      - "\U000F1472"
+      - "\U000F1473"
+      - "\U000F1474"
+      - "\U000F1B29"
+      - "\U000F1B2A"
+      - "\U000F179A"
+      - "\U000F17F6"
+      - "\U000F0238"
+      - "\U000F15D7"
+      - "\U000F1807"
+      - "\U000F0EF2"
+      - "\U000F1722"
+      - "\U000F0E2E"
+      - "\U000F0E2F"
+      - "\U000F023A"
+      - "\U000F1B1D"
+      - "\U000F1B1E"
+      - "\U000F1040"
+      - "\U000F17CE"
+      - "\U000F17C8"
+      - "\U000F1747"
+      - "\U000F17D6"
+      - "\U000F1041"
+      - "\U000F17CF"
+      - "\U000F0821"
+      - "\U000F024A"
+      - "\U000F10B5"
+      - "\U000F10B6"
+      - "\U000F096B"
+      - "\U000F0290"
+      - "\U000F11B1"
+      - "\U000F11B2"
+      - "\U000F0292"
+      - "\U000F15EE"
+      - "\U000F15EF"
+      - "\U000F15F0"
+      - "\U000F15F1"
+      - "\U000F15F2"
+      - "\U000F15F3"
+      - "\U000F11AF"
+      - "\U000F11B0"
+      - "\U000F028F"
+      - "\U000F0291"
+      - "\U000F15F4"
+      - "\U000F15F5"
+      - "\U000F15F6"
+      - "\U000F15F7"
+      - "\U000F15F8"
+      - "\U000F15F9"
+      - "\U000F0296"
+      - "\U000F1919"
+      - "\U000F0297"
+      - "\U000F0872"
+      - "\U000F12D5"
+      - "\U000F17FB"
+      - "\U000F06DA"
+      - "\U000F12D4"
+      - "\U000F12D3"
+      - "\U000F17FC"
+      - "\U000F1A1B"
+      - "\U000F0299"
+      - "\U000F17F8"
+      - "\U000F17F7"
+      - "\U000F1169"
+      - "\U000F116A"
+      - "\U000F029A"
+      - "\U000F0873"
+      - "\U000F0874"
+      - "\U000F0875"
+      - "\U000F1C8A"
+      - "\U000F1C8B"
+      - "\U000F1C8C"
+      - "\U000F066F"
+      - "\U000F12D7"
+      - "\U000F002D"
+      - "\U000F02C8"
+      - "\U000F1BB8"
+      - "\U000F02D1"
+      - "\U000F1A43"
+      - "\U000F1A44"
+      - "\U000F1A45"
+      - "\U000F1AAF"
+      - "\U000F0826"
+      - "\U000F087B"
+      - "\U000F15D0"
+      - "\U000F0EBA"
+      - "\U000F07D1"
+      - "\U000F1901"
+      - "\U000F1902"
+      - "\U000F07D2"
+      - "\U000F104D"
+      - "\U000F0D15"
+      - "\U000F0D16"
+      - "\U000F1A12"
+      - "\U000F1A13"
+      - "\U000F1159"
+      - "\U000F115A"
+      - "\U000F0F9B"
+      - "\U000F0EFA"
+      - "\U000F0DD2"
+      - "\U000F0D80"
+      - "\U000F0D81"
+      - "\U000F0D82"
+      - "\U000F0D83"
+      - "\U000F0D84"
+      - "\U000F0D85"
+      - "\U000F0D86"
+      - "\U000F0DD3"
+      - "\U000F0DD4"
+      - "\U000F19C1"
+      - "\U000F19C0"
+      - "\U000F19C2"
+      - "\U000F0827"
+      - "\U000F0F9C"
+      - "\U000F1251"
+      - "\U000F1252"
+      - "\U000F1903"
+      - "\U000F08EB"
+      - "\U000F08EC"
+      - "\U000F05F8"
+      - "\U000F0974"
+      - "\U000F13D5"
+      - "\U000F02DD"
+      - "\U000F1A46"
+      - "\U000F1A47"
+      - "\U000F06A1"
+      - "\U000F1C7D"
+      - "\U000F0975"
+      - "\U000F13D6"
+      - "\U000F1247"
+      - "\U000F13D7"
+      - "\U000F112B"
+      - "\U000F13B0"
+      - "\U000F13B1"
+      - "\U000F1BA0"
+      - "\U000F1BA1"
+      - "\U000F1C2F"
+      - "\U000F1C30"
+      - "\U000F1C31"
+      - "\U000F1C32"
+      - "\U000F1794"
+      - "\U000F1795"
+      - "\U000F0F54"
+      - "\U000F0F55"
+      - "\U000F02DE"
+      - "\U000F0BA7"
+      - "\U000F0E56"
+      - "\U000F1352"
+      - "\U000F159E"
+      - "\U000F0E49"
+      - "\U000F184C"
+      - "\U000F1824"
+      - "\U000F1838"
+      - "\U000F1825"
+      - "\U000F05FA"
+      - "\U000F1317"
+      - "\U000F1318"
+      - "\U000F131B"
+      - "\U000F131C"
+      - "\U000F0F56"
+      - "\U000F1319"
+      - "\U000F131A"
+      - "\U000F1574"
+      - "\U000F1575"
+      - "\U000F17D0"
+      - "\U000F1576"
+      - "\U000F17D1"
+      - "\U000F0322"
+      - "\U000F07D5"
+      - "\U000F032B"
+      - "\U000F032C"
+      - "\U000F032D"
+      - "\U000F07D6"
+      - "\U000F1A4B"
+      - "\U000F032E"
+      - "\U000F032F"
+      - "\U000F0330"
+      - "\U000F1987"
+      - "\U000F1988"
+      - "\U000F179B"
+      - "\U000F1A24"
+      - "\U000F19E1"
+      - "\U000F19E2"
+      - "\U000F1800"
+      - "\U000F1801"
+      - "\U000F1208"
+      - "\U000F1209"
+      - "\U000F1275"
+      - "\U000F12C3"
+      - "\U000F1804"
+      - "\U000F1805"
+      - "\U000F1253"
+      - "\U000F12CD"
+      - "\U000F12CE"
+      - "\U000F1254"
+      - "\U000F1255"
+      - "\U000F12CF"
+      - "\U000F12D0"
+      - "\U000F1256"
+      - "\U000F1A4C"
+      - "\U000F1A4D"
+      - "\U000F0E4F"
+      - "\U000F0E50"
+      - "\U000F06E8"
+      - "\U000F1A4E"
+      - "\U000F1A4F"
+      - "\U000F1A50"
+      - "\U000F1A51"
+      - "\U000F1A52"
+      - "\U000F1A53"
+      - "\U000F1A54"
+      - "\U000F1A55"
+      - "\U000F1A56"
+      - "\U000F06E9"
+      - "\U000F0336"
+      - "\U000F19E3"
+      - "\U000F19E4"
+      - "\U000F17F4"
+      - "\U000F17F5"
+      - "\U000F1802"
+      - "\U000F1803"
+      - "\U000F140B"
+      - "\U000F0820"
+      - "\U000F140C"
+      - "\U000F0FC4"
+      - "\U000F0FC5"
+      - "\U000F08EE"
+      - "\U000F15D1"
+      - "\U000F033F"
+      - "\U000F139B"
+      - "\U000F15D2"
+      - "\U000F0340"
+      - "\U000F0FC6"
+      - "\U000F0FC7"
+      - "\U000F0341"
+      - "\U000F08B2"
+      - "\U000F0352"
+      - "\U000F12FC"
+      - "\U000F1A57"
+      - "\U000F1A58"
+      - "\U000F1A59"
+      - "\U000F1A5A"
+      - "\U000F0C99"
+      - "\U000F1423"
+      - "\U000F11FD"
+      - "\U000F179F"
+      - "\U000F17A0"
+      - "\U000F12FE"
+      - "\U000F07E4"
+      - "\U000F0379"
+      - "\U000F0D91"
+      - "\U000F1435"
+      - "\U000F166F"
+      - "\U000F1670"
+      - "\U000F1B60"
+      - "\U000F1B5F"
+      - "\U000F075A"
+      - "\U000F0398"
+      - "\U000F0E54"
+      - "\U000F1157"
+      - "\U000F1158"
+      - "\U000F0F80"
+      - "\U000F03E4"
+      - "\U000F17C5"
+      - "\U000F0405"
+      - "\U000F07E5"
+      - "\U000F07E6"
+      - "\U000F0889"
+      - "\U000F184D"
+      - "\U000F040E"
+      - "\U000F0606"
+      - "\U000F1A5F"
+      - "\U000F1A60"
+      - "\U000F06A5"
+      - "\U000F1C3B"
+      - "\U000F1C3C"
+      - "\U000F06A6"
+      - "\U000F1424"
+      - "\U000F1425"
+      - "\U000F0427"
+      - "\U000F0905"
+      - "\U000F0FB3"
+      - "\U000F1107"
+      - "\U000F1108"
+      - "\U000F1109"
+      - "\U000F07E8"
+      - "\U000F07E9"
+      - "\U000F042A"
+      - "\U000F042B"
+      - "\U000F042C"
+      - "\U000F042E"
+      - "\U000F1A23"
+      - "\U000F042F"
+      - "\U000F180D"
+      - "\U000F180E"
+      - "\U000F1724"
+      - "\U000F180F"
+      - "\U000F1810"
+      - "\U000F1811"
+      - "\U000F1812"
+      - "\U000F0438"
+      - "\U000F0AD7"
+      - "\U000F0AD8"
+      - "\U000F044A"
+      - "\U000F099A"
+      - "\U000F044B"
+      - "\U000F0454"
+      - "\U000F06A9"
+      - "\U000F11F7"
+      - "\U000F11F3"
+      - "\U000F1B5D"
+      - "\U000F1C01"
+      - "\U000F0908"
+      - "\U000F1B5E"
+      - "\U000F1C02"
+      - "\U000F1A6B"
+      - "\U000F1A6C"
+      - "\U000F0469"
+      - "\U000F1475"
+      - "\U000F046E"
+      - "\U000F0473"
+      - "\U000F0CC3"
+      - "\U000F0CC4"
+      - "\U000F099F"
+      - "\U000F088F"
+      - "\U000F0A12"
+      - "\U000F068A"
+      - "\U000F0CCB"
+      - "\U000F099D"
+      - "\U000F199A"
+      - "\U000F199B"
+      - "\U000F0CCC"
+      - "\U000F1828"
+      - "\U000F1829"
+      - "\U000F09A0"
+      - "\U000F09A1"
+      - "\U000F04AB"
+      - "\U000F04AC"
+      - "\U000F04AD"
+      - "\U000F04AE"
+      - "\U000F0392"
+      - "\U000F192E"
+      - "\U000F192F"
+      - "\U000F1809"
+      - "\U000F180A"
+      - "\U000F1808"
+      - "\U000F180B"
+      - "\U000F1930"
+      - "\U000F180C"
+      - "\U000F0F29"
+      - "\U000F1A71"
+      - "\U000F04B9"
+      - "\U000F156D"
+      - "\U000F156E"
+      - "\U000F156F"
+      - "\U000F0D9B"
+      - "\U000F0D9C"
+      - "\U000F1A73"
+      - "\U000F1A74"
+      - "\U000F17DB"
+      - "\U000F1B11"
+      - "\U000F04C4"
+      - "\U000F071F"
+      - "\U000F04C8"
+      - "\U000F04C9"
+      - "\U000F105F"
+      - "\U000F199D"
+      - "\U000F1060"
+      - "\U000F04CE"
+      - "\U000F04DE"
+      - "\U000F12BB"
+      - "\U000F1B27"
+      - "\U000F1A77"
+      - "\U000F1A78"
+      - "\U000F19A5"
+      - "\U000F1796"
+      - "\U000F1A79"
+      - "\U000F18D6"
+      - "\U000F18D7"
+      - "\U000F17FE"
+      - "\U000F17FF"
+      - "\U000F1061"
+      - "\U000F05BC"
+      - "\U000F18FB"
+      - "\U000F1356"
+      - "\U000F07F4"
+      - "\U000F083A"
+      - "\U000F0503"
+      - "\U000F083B"
+      - "\U000F050D"
+      - "\U000F0E01"
+      - "\U000F1B0F"
+      - "\U000F1895"
+      - "\U000F1A7F"
+      - "\U000F0E02"
+      - "\U000F0E03"
+      - "\U000F10C2"
+      - "\U000F0510"
+      - "\U000F10C3"
+      - "\U000F0E04"
+      - "\U000F1531"
+      - "\U000F0E05"
+      - "\U000F1A80"
+      - "\U000F0393"
+      - "\U000F1B17"
+      - "\U000F0891"
+      - "\U000F1B18"
+      - "\U000F1063"
+      - "\U000F11B7"
+      - "\U000F0CD3"
+      - "\U000F0521"
+      - "\U000F1A25"
+      - "\U000F1A26"
+      - "\U000F09AB"
+      - "\U000F0914"
+      - "\U000F192C"
+      - "\U000F192D"
+      - "\U000F19DD"
+      - "\U000F0917"
+      - "\U000F11BA"
+      - "\U000F11BB"
+      - "\U000F19A1"
+      - "\U000F19A2"
+      - "\U000F1066"
+      - "\U000F1067"
+      - "\U000F1068"
+      - "\U000F11E1"
+      - "\U000F0567"
+      - "\U000F0568"
+      - "\U000F057E"
+      - "\U000F057F"
+      - "\U000F0580"
+      - "\U000F075E"
+      - "\U000F0581"
+      - "\U000F075D"
+      - "\U000F091D"
+      - "\U000F17C9"
+      - "\U000F041C"
+      - "\U000F17CA"
+      - "\U000F17CB"
+      - "\U000F0748"
+      - "\U000F17CC"
+      - "\U000F091E"
+      - "\U000F17CD"
+      - "\U000F0F90"
+      - "\U000F0F91"
+      - "\U000F072A"
+      - "\U000F11BC"
+      - "\U000F11BD"
+      - "\U000F058C"
+      - "\U000F11B3"
+      - "\U000F1B98"
+      - "\U000F11B4"
+      - "\U000F1806"
+      - "\U000F1855"
+      - "\U000F0E0A"
+      - "\U000F058F"
+      - "\U000F0F93"
+      - "\U000F1A85"
+      - "\U000F1A86"
+      - "\U000F1849"
+      - "\U000F0F37"
+      - "\U000F059A"
+      - "\U000F05A0"
+      - "\U000F1A88"
+      - "\U000F1A89"
+      - "\U000F0DA5"
+      - "\U000F19AB"
+      - "\U000F19AC"
+      - "\U000F05AE"
+      - "\U000F11DB"
+      - "\U000F05B1"
+      - "\U000F11DC"
+      - "\U000F111C"
+      - "\U000F111D"
+      - "\U000F1BA3"
+      - "\U000F1A8A"
+      - "\U000F111E"
+      - "\U000F1A8B"
+  - file: *mdi
+    id: icon_18
+    size: 18
+    glyphs: *icon_glyphs_all
+  - file: *mdi
+    id: icon_44
+    size: 44
+    glyphs: &icon_glyphs
+      - "\U000F0335" # lightbulb
+      - "\U000F0769" # ceiling-light
+      - "\U000F06B5" # lamp
+      - "\U000F08DD" # floor-lamp
+      - "\U000F1051" # led-strip
+      - "\U000F12BA" # string-lights
+      - "\U000F091C" # wall-sconce
+      - "\U000F1054" # outdoor-lamp
+      - "\U000F0210" # fan
+      - "\U000F001B" # air-conditioner
+      - "\U000F0425" # power
+      - "\U000F07E7" # socket
+      - "\U000F0502" # tv
+      - "\U000F02E3" # bed
+      - "\U000F081A" # door
+      - "\U000F00AC" # blinds
+      - "\U000F06D9" # garage
+      - "\U000F033E" # lock
+      - "\U000F0FC6" # lock-open-variant
+      - "\U000F099D" # shield-lock
+      - "\U000F199A" # shield-lock-open
+      - "\U000F04C3" # speaker
+      - "\U000F070D" # vacuum
+      - "\U000F0F92" # boiler
+      - "\U000F097E" # switch
+      - "\U000F02DC" # home
+      - "\U000F0F65" # moon
+      - "\U000F14F7" # book
+      - "\U000F0209" # eye-off
+      - "\U000F078F" # siren
+      - "\U000F0450" # refresh
+      - "\U000F040A" # play
+      - "\U000F04DB" # stop
+      - "\U000F00ED" # calendar
+      - "\U000F07AE" # cctv
+      - "\U000F0A72" # solar
+      - "\U000F1904" # house-power
+      - "\U000F0084" # battery
+      - "\U000F0D3E" # grid
+      - "\U000F050F" # thermometer
+      - "\U000F058E" # water
+      - "\U000F0717" # snowflake
+      - "\U000F0374" # minus
+      - "\U000F0415" # plus
+      - "\U000F0599" # weather-sunny
+      - "\U000F0594" # weather-night
+      - "\U000F0595" # weather-partly-cloudy
+      - "\U000F0590" # weather-cloudy
+      - "\U000F0597" # weather-rainy
+      - "\U000F0596" # weather-pouring
+      - "\U000F0593" # weather-lightning
+      - "\U000F067E" # weather-lightning-rainy
+      - "\U000F0598" # weather-snowy
+      - "\U000F067F" # weather-snowy-rainy
+      - "\U000F0591" # weather-fog
+      - "\U000F059D" # weather-windy
+      - "\U000F0592" # weather-hail
+      - "\U000F05D6" # alert-circle-outline
+
+# ---------- Camera ----------
+# The feed itself is downloaded and decoded in the background by bedside/camfeed.h.
+# This never-used online_image only makes ESPHome build the JPEG decoder library it needs.
+image:
+  - platform: online_image
+    id: cam_img
+    url: http://127.0.0.1/none.jpg
+    format: JPEG
+    type: RGB565
+    update_interval: never
+
+# ---------- Home Assistant calls made by the UI ----------
+script:
+  - id: ha_entity
+    mode: queued
+    parameters:
+      action: string
+      entity: string
+    then:
+      - homeassistant.action:
+          action: !lambda return action;
+          data:
+            entity_id: !lambda return entity;
+
+  - id: ha_select_option
+    mode: queued
+    parameters:
+      entity: string
+      option: string
+    then:
+      - homeassistant.action:
+          action: !lambda 'return entity.rfind("select.", 0) == 0 ? std::string("select.select_option") : std::string("input_select.select_option");'
+          data:
+            entity_id: !lambda return entity;
+            option: !lambda return option;
+
+  - id: ha_temperature
+    mode: restart
+    parameters:
+      entity: string
+      temp: float
+    then:
+      - delay: 600ms # wait for more +/- taps before sending
+      - homeassistant.action:
+          action: climate.set_temperature
+          data:
+            entity_id: !lambda return entity;
+            temperature: !lambda return str_sprintf("%.1f", temp);
+
+  - id: ha_hvac_mode
+    mode: queued
+    parameters:
+      entity: string
+      mode: string
+    then:
+      - homeassistant.action:
+          action: climate.set_hvac_mode
+          data:
+            entity_id: !lambda return entity;
+            hvac_mode: !lambda return mode;
+
+  - id: ha_fan_mode
+    mode: queued
+    parameters:
+      entity: string
+      mode: string
+    then:
+      - homeassistant.action:
+          action: climate.set_fan_mode
+          data:
+            entity_id: !lambda return entity;
+            fan_mode: !lambda return mode;
+
+  - id: ha_light_color
+    mode: queued
+    parameters:
+      entity: string
+      r: int
+      g: int
+      b: int
+      pct: int
+    then:
+      - homeassistant.action:
+          action: light.turn_on
+          data:
+            entity_id: !lambda return entity;
+          variables:
+            r: !lambda return to_string(r);
+            g: !lambda return to_string(g);
+            b: !lambda return to_string(b);
+            pct: !lambda return to_string(pct);
+          data_template:
+            rgb_color: "[{{ r }}, {{ g }}, {{ b }}]"
+            brightness_pct: "{{ pct }}"
+
+  - id: ha_light_brightness
+    mode: restart
+    parameters:
+      entity: string
+      pct: int
+    then:
+      - delay: 600ms # wait for more +/- taps before sending
+      - homeassistant.action:
+          action: light.turn_on
+          data:
+            entity_id: !lambda return entity;
+            brightness_pct: !lambda return to_string(pct);
+
+  - id: fetch_forecast
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: return !bs::wx.entity.empty();
+          then:
+            - homeassistant.action:
+                action: weather.get_forecasts
+                data:
+                  entity_id: !lambda return bs::wx.entity;
+                  type: daily
+                capture_response: true
+                response_template: >-
+                  F{% for d in (response.values() | list)[0].forecast[:5] %}~{{ as_local(as_datetime(d.datetime)).strftime('%a') }}|{{ d.condition }}|{{ d.temperature | round(0) | int }}|{{ (d.templow if d.templow is not none else d.temperature) | round(0) | int }}|{{ d.precipitation | default(0, true) }}{% endfor %}
+                on_success:
+                  - lambda: bs::on_forecast(response["response"].as<std::string>());
+
+  - id: fetch_calendar
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: return !bs::calendar_entity.empty();
+          then:
+            - homeassistant.action:
+                action: calendar.get_events
+                data:
+                  entity_id: !lambda return bs::calendar_entity;
+                data_template:
+                  end_date_time: "{{ (now() + timedelta(days=5)).isoformat() }}"
+                capture_response: true
+                response_template: >-
+                  E{% for e in ((response.values() | list)[0].events | sort(attribute='start'))[:16] %}~{% if 'T' in e.start %}{{ as_local(as_datetime(e.start)).strftime('%Y-%m-%d|%H:%M|') }}{{ as_local(as_datetime(e.end)).strftime('%H:%M') }}{% else %}{{ e.start }}|AD|{% endif %}|{{ e.summary | replace('|', '/') | replace('~', '-') | replace('\n', ' ') }}{% endfor %}
+                on_success:
+                  - lambda: bs::on_calendar(response["response"].as<std::string>());
+
+  # Downloads this device's JSON layout. If it changed, it is saved and the device restarts
+  # so it can subscribe to the new entities.
+  - id: fetch_config
+    mode: single
+    then:
+      - http_request.get:
+          url: ${config_url}
+          capture_response: true
+          max_response_buffer_size: 8kB
+          on_response:
+            then:
+              - if:
+                  condition:
+                    lambda: return response->status_code == 200 && bs::store_if_changed(body);
+                  then:
+                    - delay: 500ms
+                    - lambda: App.safe_reboot();
+                  else:
+                    - lambda: |-
+                        if (response->status_code != 200)
+                          ESP_LOGW("bedside", "Config download returned HTTP %d", response->status_code);
+          on_error:
+            - logger.log:
+                level: WARN
+                format: "Could not download ${config_url}"
+
+interval:
+  - interval: 100ms
+    then:
+      - lambda: |-
+          auto *frame = camfeed::poll();
+          if (frame != nullptr) bs::on_camera_image(frame);
+          else if (camfeed::failed()) bs::on_camera_error();
+  - interval: 1s
+    then:
+      - lambda: |-
+          bs::render_clock();
+          bs::tick();
+  - interval: 30min
+    then:
+      - script.execute: fetch_forecast
+      - delay: 5s
+      - script.execute: fetch_calendar
+      - delay: 5s
+      - script.execute: fetch_config
+
+# ---------- UI ----------
+lvgl:
+  id: lvgl_main
+  displays: main_display
+  touchscreens: main_touch
+  rotation: 90
+  buffer_size: 25%
+  default_font: montserrat_14
+  page_wrap: true
+  # Fonts referenced here are compiled in and used from bedside.h.
+  style_definitions:
+    - id: font_refs
+      text_font: montserrat_12
+    - id: font_refs_16
+      text_font: montserrat_16
+    - id: font_refs_20
+      text_font: montserrat_20
+    - id: font_refs_28
+      text_font: montserrat_28
+    - id: font_refs_40
+      text_font: montserrat_40
+    - id: font_refs_48
+      text_font: montserrat_48
+    - id: font_refs_clock60
+      text_font: clock_60
+    - id: font_refs_clock120
+      text_font: clock_120
+    - id: font_refs_icon18
+      text_font: icon_18
+    - id: font_refs_icon24
+      text_font: icon_24
+    - id: font_refs_icon44
+      text_font: icon_44
+  # The order of these pages must match the Page enum in bedside.h.
+  pages:
+    - id: p_home
+    - id: p_climate1
+      skip: true
+    - id: p_climate2
+      skip: true
+    - id: p_lights1
+      skip: true
+    - id: p_lights2
+      skip: true
+    - id: p_bed1
+      skip: true
+    - id: p_bed2
+      skip: true
+    - id: p_calendar
+      skip: true
+    - id: p_weather
+      skip: true
+    - id: p_station
+      skip: true
+    - id: p_energy
+      skip: true
+    - id: p_camera
+      skip: true
+    - id: p_security
+      skip: true
+    - id: p_saver
+      skip: true
+      # Never shown. ESPHome only compiles the LVGL widget types and layouts that appear in
+      # the YAML, and bedside.h builds the real UI from these types.
+      widgets:
+        - obj:
+            hidden: true
+            layout:
+              type: flex
+              flex_flow: row
+            widgets:
+              - label:
+                  text: ""
+              - button:
+              - bar:
+              - image:
+                  src: cam_img
+  on_boot:
+    - lambda: |-
+        using namespace bs;
+        esphome::lvgl::LvPageType *pages[P_COUNT] = {id(p_home), id(p_climate1), id(p_climate2), id(p_lights1),
+                                      id(p_lights2), id(p_bed1), id(p_bed2), id(p_calendar),
+                                      id(p_weather), id(p_station), id(p_energy), id(p_camera),
+                                      id(p_security), id(p_saver)};
+        for (int i = 0; i < P_COUNT; i++) screens[i] = pages[i]->obj;
+        fonts.f12 = &lv_font_montserrat_12;
+        fonts.f14 = &lv_font_montserrat_14;
+        fonts.f16 = &lv_font_montserrat_16;
+        fonts.f20 = &lv_font_montserrat_20;
+        fonts.f28 = &lv_font_montserrat_28;
+        fonts.f40 = &lv_font_montserrat_40;
+        fonts.f48 = &lv_font_montserrat_48;
+        fonts.clock60 = id(clock_60).get_lv_font();
+        fonts.clock120 = id(clock_120).get_lv_font();
+        fonts.icon18 = id(icon_18).get_lv_font();
+        fonts.icon24 = id(icon_24).get_lv_font();
+        fonts.icon44 = id(icon_44).get_lv_font();
+        clock_src = id(ha_time);
+        ha_url = "${ha_url}";
+
+        hooks.entity_action = [](const std::string &a, const std::string &e) { id(ha_entity).execute(a, e); };
+        hooks.set_temperature = [](const std::string &e, float t) { id(ha_temperature).execute(e, t); };
+        hooks.set_hvac_mode = [](const std::string &e, const std::string &m) { id(ha_hvac_mode).execute(e, m); };
+        hooks.select_option = [](const std::string &e, const std::string &o) { id(ha_select_option).execute(e, o); };
+        hooks.set_fan_mode = [](const std::string &e, const std::string &m) { id(ha_fan_mode).execute(e, m); };
+        hooks.light_color = [](const std::string &e, int r, int g, int b, int p) { id(ha_light_color).execute(e, r, g, b, p); };
+        hooks.light_brightness = [](const std::string &e, int p) { id(ha_light_brightness).execute(e, p); };
+        hooks.fetch_camera = [](const std::string &url) { camfeed::request(url); };
+        hooks.stop_camera = []() { camfeed::cancel(); };
+        hooks.fetch_forecast = []() { id(fetch_forecast).execute(); };
+        hooks.fetch_calendar = []() { id(fetch_calendar).execute(); };
+        hooks.set_backlight = [](float v) {
+          auto call = id(backlight).turn_on();
+          call.set_brightness(v);
+          call.perform();
+        };
+        hooks.set_rotation = [](int angle) { id(lvgl_main)->set_rotation(angle); };
+        hooks.show_page = [](size_t page, int dir) {
+          lv_screen_load_anim_t anim = page_anim_ms == 0 ? LV_SCREEN_LOAD_ANIM_NONE
+                                     : dir > 0 ? LV_SCREEN_LOAD_ANIM_MOVE_LEFT
+                                     : dir < 0 ? LV_SCREEN_LOAD_ANIM_MOVE_RIGHT
+                                               : LV_SCREEN_LOAD_ANIM_NONE;
+          id(lvgl_main)->show_page(page, anim, page_anim_ms);
+        };
+        boot("${config_url}");

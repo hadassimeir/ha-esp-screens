@@ -1,0 +1,107 @@
+{
+  "weather": "weather.forecast_home",
+  "calendar": "calendar.family",
+  "rotation": 90,
+  "brightness": 100,
+  "screensaver_after": 60,
+  "greeting_name": "Alex",
+  "screensaver_brightness": 30,
+  "night_screensaver_brightness": 5,
+  "night_lights_on_brightness": 30,
+  "night_lights": ["light.bedroom_main", "light.bedroom_bed"],
+  "security": {
+    "entity": "input_select.security_system",
+    "home_option": "Home",
+    "arm_option": "Armed Home",
+    "sensors": [
+      { "entity": "binary_sensor.front_door", "name": "Front door" },
+      { "entity": "binary_sensor.balcony_door", "name": "Balcony door" },
+      { "entity": "binary_sensor.kitchen_window", "name": "Kitchen window" },
+      "binary_sensor.back_door"
+    ]
+  },
+  "pages": [
+    {
+      "type": "home",
+      "tiles": [
+        { "entity": "light.bedroom_main", "name": "Main lights", "icon": "light-recessed" },
+        { "entity": "light.bedroom_bed", "name": "Bed lights", "icon": "lightbulb-spot" },
+        { "entity": "light.bedroom_led_strip", "name": "LED strip", "icon": "led-strip-variant" },
+        { "entity": "fan.bedroom_fan", "name": "Fan", "icon": "fan" },
+        { "entity": "climate.bedroom_ac", "name": "AC", "icon": "air-conditioner" },
+        { "entity": "light.hallway", "name": "Hallway" }
+      ]
+    },
+    { "type": "climate", "entity": "climate.bedroom_ac", "name": "Bedroom AC", "room_temperature": "sensor.bedroom_temperature" },
+    {
+      "type": "lights",
+      "name": "Lights",
+      "tiles": [
+        { "entity": "light.bedroom_main", "name": "Main lights", "icon": "light-recessed" },
+        { "entity": "light.bedroom_bed", "name": "Bed lights", "icon": "lightbulb-spot" },
+        { "entity": "light.bedroom_led_strip", "name": "LED strip", "icon": "led-strip-variant" },
+        { "entity": "light.balcony", "name": "Balcony", "icon": "outdoor-lamp" },
+        { "entity": "light.hallway", "name": "Hallway", "icon": "light-recessed" },
+        { "entity": "light.staircase", "name": "Staircase", "icon": "light-recessed" },
+        { "entity": "light.closet", "name": "Closet", "icon": "wardrobe" },
+        { "entity": "light.bathroom", "name": "Bathroom", "icon": "shower" }
+      ]
+    },
+    {
+      "type": "bedlight",
+      "entity": "light.bed_rgb_strip",
+      "name": "Bed lights",
+      "presets": [
+        { "name": "Night", "color": "#ff4d00", "brightness": 5 },
+        { "name": "Read", "color": "#ffc27a", "brightness": 80 }
+      ]
+    },
+    { "type": "calendar" },
+    { "type": "weather" },
+    {
+      "type": "station",
+      "name": "Weather station",
+      "temperature": "sensor.ws_temperature",
+      "feels_like": "sensor.ws_feels_like",
+      "humidity": "sensor.ws_humidity",
+      "dew_point": "sensor.ws_dew_point",
+      "wind_speed": "sensor.ws_wind_speed",
+      "wind_gust": "sensor.ws_wind_gust",
+      "wind_direction": "sensor.ws_wind_direction",
+      "rain_today": "sensor.ws_rain_today",
+      "rain_rate": "sensor.ws_rain_rate",
+      "pressure": "sensor.ws_pressure",
+      "uv_index": "sensor.ws_uv_index",
+      "heat_index": "sensor.ws_heat_index",
+      "battery": "sensor.ws_battery",
+      "wind_unit": "kn"
+    },
+    {
+      "type": "energy",
+      "solar_power": "sensor.inverter_solar_power",
+      "home_power": "sensor.inverter_load_power",
+      "battery_soc": "sensor.inverter_battery_soc",
+      "battery_power": "sensor.inverter_battery_power",
+      "grid_power": "sensor.inverter_grid_power",
+      "used_today": "sensor.energy_used_today",
+      "solar_today": "sensor.energy_solar_today",
+      "bought_today": "sensor.energy_bought_today",
+      "used_yesterday": "sensor.energy_used_yesterday",
+      "power_unit": "W",
+      "battery_charge_negative": true
+    },
+    {
+      "type": "camera",
+      "refresh_seconds": 5,
+      "cameras": [
+        { "entity": "camera.front_yard", "name": "Front" },
+        { "entity": "camera.garage", "name": "Garage" }
+      ],
+      "buttons": [
+        { "entity": "switch.front_yard_privacy", "name": "Privacy", "icon": "eye-off" },
+        { "entity": "siren.front_yard_siren", "name": "Siren", "icon": "alarm-light" }
+      ]
+    },
+    { "type": "security" }
+  ]
+}

@@ -1,0 +1,83 @@
+# JSON configuration reference
+
+Top level:
+
+| Key | Meaning | Default |
+|---|---|---|
+| `weather` | Weather entity, used by Home, Weather and the screensaver | none |
+| `calendar` | Calendar entity, used by Home and the Calendar page | none |
+| `rotation` | 90 or 270, flips the screen | 90 |
+| `brightness` | Backlight %, normal use | 100 |
+| `screensaver_after` | Seconds without a touch before the screensaver (0 = never) | 300 |
+| `page_animation` | `"none"`: pages change instantly (default, smoothest on this screen). `"slide"`: short slide | none |
+| `greeting_name` | Name in the screensaver greeting: "Good morning" 5:00-9:59, "Good evening" 17:00-19:59, "Good night" 20:00-1:59, "Hi" at other times. Leave out for no greeting | none |
+| `screensaver_brightness` | Backlight % during the screensaver in daytime (sunrise to sunset) | 30 |
+| `night_screensaver_brightness` | Backlight % during the screensaver between sunset and sunrise (from Home Assistant's `sun.sun`) while all `night_lights` are off | same as `screensaver_brightness` |
+| `night_lights` | List of light (or switch) entities for this room, e.g. `["light.a", "light.b"]`. At night, while any of them is on, the screensaver uses `night_lights_on_brightness` instead | none |
+| `night_lights_on_brightness` | Backlight % at night while any of `night_lights` is on | same as `screensaver_brightness` |
+| `security` | Alarm and door/window sensors, see below. Used by the Security page and the status icons | none |
+| `pages` | List of pages, in swipe order | |
+
+`security` block:
+
+```json
+"security": {
+  "entity": "input_select.security_system",
+  "home_option": "Home",
+  "arm_option": "Armed Home",
+  "sensors": [
+    { "entity": "binary_sensor.contact_sensor_5_door", "name": "Balcony door" },
+    "binary_sensor.contact_sensor_door"
+  ]
+}
+```
+
+- `home_option` is the "alarm off" option; any other option counts as armed (red shield).
+- The Security page button switches between `home_option` and `arm_option`
+  (`input_select.select_option`, or `select.select_option` for a `select.` entity).
+- `sensors`: up to 16 door/window sensors. "on" or "open" counts as open. A sensor without a
+  `name` uses its Home Assistant name. Sensors with no signal are not listed.
+
+Status icons (Home, right of the clock, and the screensaver, top right), top to bottom:
+
+- Alarm: green open shield when the alarm is at `home_option`, red locked shield otherwise. Needs `security`.
+- Power source: whichever supplies the most power right now: yellow sun (solar), green battery
+  (battery discharging), red pylon (grid import). Uses the `energy` page's `solar_power`,
+  `battery_power` and `grid_power`, so it needs an `energy` page.
+- Red open door: only while at least one sensor is open.
+
+Tapping the weather card on Home opens the Weather page (if it is in `pages`).
+
+Page types (the order in `pages` is the swipe order; the screensaver is automatic):
+
+| `type` | Keys | Limit |
+|---|---|---|
+| `home` | `tiles`: up to 8 `{entity, name, icon}`. 1-6 tiles: big tiles in 3 rows; 7-8 tiles: compact tiles in 4 rows | 1 |
+| `climate` | `entity`, `name`, optional `room_temperature` (sensor) | 2 |
+| `lights` | `name`, `tiles`: up to 8 `{entity, name, icon}` | 2 |
+| `bedlight` | `entity`, `name`, optional `colors` (8 × `{name, color:"#RRGGBB"}`), `presets` (2 × `{name, color, brightness}`) | 2 |
+| `calendar` | optional `entity` (overrides top level) | 1 |
+| `weather` | optional `entity` (overrides top level) | 1 |
+| `energy` | `solar_power`, `home_power`, `battery_soc`, `battery_power`, `grid_power`, `used_today`, `solar_today`, `bought_today`, `used_yesterday`, `power_unit` ("W" or "kW"), `battery_charge_negative` | 1 |
+| `station` | Weather station, one entity per value: `temperature`, `feels_like`, `humidity`, `dew_point`, `wind_speed`, `wind_gust`, `wind_direction` (degrees), `wind_cardinal` (optional text like "WSW"; otherwise worked out from the degrees), `rain_today`, `rain_rate`, `pressure`, `uv_index`, `heat_index`, `battery`; optional `name`, `wind_unit` ("kn"), `pressure_unit` ("hPa"), `rain_unit` ("mm") | 1 |
+| `security` | No keys: uses the top-level `security` block. Alarm status with an Arm/Disarm button and the list of open doors and windows | 1 |
+| `camera` | `cameras`: up to 2 `{entity, name}`, `buttons`: up to 2 `{entity, name, icon}`, `refresh_seconds` (how often the picture updates while playing; the feed only starts when PLAY is tapped and stops when you leave the page) | 1 |
+
+Tiles and camera buttons toggle any entity (light, switch, fan, siren, cover...). Scenes and
+scripts are run, buttons are pressed, and a climate tile turns the AC on/off.
+
+Icons: any of the ~700 Material Design Icons in the "Home Automation" group (browse them at
+https://pictogrammers.com/library/mdi/category/home-automation/), written with or without
+`mdi:`, e.g. `"icon": "mdi:ceiling-fan-light"`. The full list of names is in [`icons.txt`](icons.txt).
+If you leave `icon` out, the tile uses the icon you set for that entity in Home Assistant; if it
+has none there, it gets one that matches the entity type. An unknown name shows a light bulb.
+
+The JSON must stay under about 7.9 KB.
+
+## Limits that need a code change
+
+- More than 8 home tiles, 8 tiles per lights page, or 2 of a repeated page type.
+- New icons or page types.
+- Changing the Home Assistant address or the device's API key.
+
+A complete example is in [`config/example.json`](../config/example.json).
