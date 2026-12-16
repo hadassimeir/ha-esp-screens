@@ -1180,7 +1180,6 @@ lvgl:
                   text: ""
               - button:
               - bar:
-              - spinner:
               - image:
                   src: cam_img
   on_boot:

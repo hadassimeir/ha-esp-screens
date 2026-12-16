@@ -1570,22 +1570,41 @@ inline void set_busy(lv_obj_t *obj, const std::string &entity, std::function<boo
       b.until = until;
       return;
     }
-  lv_obj_t *sp = lv_spinner_create(obj);
+  // three dots that pulse in turn, on a dark pill (plain objects only, so nothing extra
+  // has to be compiled into LVGL)
+  int small = std::min(lv_obj_get_width(obj), lv_obj_get_height(obj));
+  int dot = small >= 70 ? 5 : 4, gap = small >= 70 ? 4 : 3;
+  lv_obj_t *sp = lv_obj_create(obj);
+  plain(sp);
   lv_obj_remove_flag(sp, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_flag(sp, LV_OBJ_FLAG_IGNORE_LAYOUT);
-  int small = std::min(lv_obj_get_width(obj), lv_obj_get_height(obj));
-  int sz = small >= 70 ? 22 : 16;
-  lv_obj_set_size(sp, sz, sz);
-  lv_spinner_set_anim_params(sp, 900, 90);
-  // a white arc on a dark round backing: readable on lit (amber) and dark tiles alike
-  lv_obj_set_style_bg_color(sp, lv_color_hex(0x000000), LV_PART_MAIN);
-  lv_obj_set_style_bg_opa(sp, LV_OPA_40, LV_PART_MAIN);
-  lv_obj_set_style_radius(sp, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-  lv_obj_set_style_arc_opa(sp, LV_OPA_TRANSP, LV_PART_MAIN);
-  lv_obj_set_style_arc_width(sp, 3, LV_PART_INDICATOR);
-  lv_obj_set_style_arc_color(sp, lv_color_hex(0xFFFFFF), LV_PART_INDICATOR);
-  lv_obj_set_style_arc_rounded(sp, true, LV_PART_INDICATOR);
+  lv_obj_set_size(sp, 3 * dot + 2 * gap + 10, dot + 10);
+  lv_obj_set_style_radius(sp, LV_RADIUS_CIRCLE, 0);
+  lv_obj_set_style_bg_color(sp, lv_color_hex(0x000000), 0);
+  lv_obj_set_style_bg_opa(sp, LV_OPA_40, 0);
   lv_obj_align(sp, LV_ALIGN_TOP_RIGHT, small >= 70 ? -6 : -3, small >= 70 ? 6 : 3);
+  for (int k = 0; k < 3; k++) {
+    lv_obj_t *d = lv_obj_create(sp);
+    plain(d);
+    lv_obj_remove_flag(d, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_size(d, dot, dot);
+    lv_obj_set_pos(d, 5 + k * (dot + gap), 5);
+    lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(d, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_opa(d, LV_OPA_COVER, 0);
+    lv_anim_t a;
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, d);
+    lv_anim_set_values(&a, LV_OPA_20, LV_OPA_COVER);
+    lv_anim_set_exec_cb(&a, [](void *o, int32_t v) { lv_obj_set_style_opa((lv_obj_t *) o, (lv_opa_t) v, 0); });
+    lv_anim_set_duration(&a, 300);
+    lv_anim_set_reverse_duration(&a, 300);
+    lv_anim_set_reverse_delay(&a, 0);
+    lv_anim_set_repeat_delay(&a, 300);
+    lv_anim_set_delay(&a, k * 200);
+    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_start(&a);
+  }
   busy_list.push_back(Busy{obj, sp, entity, settled, until});
 }
 
