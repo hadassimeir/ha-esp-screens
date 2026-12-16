@@ -10,9 +10,9 @@ edit its JSON file. **No recompile and no reflash.**
 
 ## Features
 
-- **11 page types**: Home, climate (AC), lights grid, RGB bed light, family calendar, weather
-  forecast, weather station, energy (solar, battery, grid), camera, security, plus an automatic
-  screensaver.
+- **12 page types**: Home, climate (AC), lights grid, RGB bed light, family calendar, weather
+  forecast, weather station, energy (solar, battery, grid), camera, security, safety (smoke and
+  water leak), plus an automatic screensaver.
 - **Repeat pages**: two AC pages, two light grids or two bed lights on the same screen.
 - **Swipe** left and right between pages; tap tiles to toggle. Only a long, deliberate drag
   (70% of the screen by default) turns the page, and an arrow on the screen edge shows how far
@@ -20,12 +20,16 @@ edit its JSON file. **No recompile and no reflash.**
   Home Assistant confirms.
 - **About 700 Material Design icons** ("Home Automation" set), by name (`"mdi:ceiling-fan"`), or
   the icon the entity already has in Home Assistant.
-- **Screensaver** with a big clock, date, weather and a greeting ("Good morning, Alex").
+- **Screensaver** with a big clock, date, weather, the room's own temperature and humidity, and a
+  greeting ("Good morning, Alex").
   It has its own day and night brightness, and a different night brightness while chosen
   lights are on.
 - **Status icons** on Home and the screensaver: alarm state (green or red shield), where the power
-  comes from (sun, battery or grid) and a red door while any door or window is open.
+  comes from (sun, battery or grid), a red door while any door or window is open, and a red smoke
+  detector or water drop during a smoke or leak alarm.
 - **Security page**: alarm state with an Arm/Disarm button and the list of open doors and windows.
+- **Safety page and alarm screen**: smoke and water leak sensors. An alarm puts a red full-screen
+  alert over any page, with what and where; an X dismisses it.
 - **Camera page**: up to 2 cameras and 2 buttons (privacy, siren, scenes...). The feed starts
   only when you tap PLAY and downloads in the background, so the screen never freezes.
 - The layout is **cached in flash**, so a screen boots into its last layout even when Home Assistant

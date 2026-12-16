@@ -60,6 +60,7 @@ enum Page {
   P_ENERGY,
   P_CAMERA,
   P_SECURITY,
+  P_SAFETY,
   P_SAVER,
   P_COUNT
 };
@@ -1034,6 +1035,14 @@ inline lv_obj_t *inherit(lv_obj_t *l) {
   return l;
 }
 
+// Width in px of a one-line ASCII text.
+inline int text_width(const lv_font_t *f, const std::string &s) {
+  int w = 0;
+  for (size_t i = 0; i < s.size(); i++)
+    w += lv_font_get_glyph_width(f, (uint8_t) s[i], i + 1 < s.size() ? (uint8_t) s[i + 1] : 0);
+  return w;
+}
+
 inline void set_text(lv_obj_t *l, const std::string &s) {
   if (l != nullptr && strcmp(lv_label_get_text(l), s.c_str()) != 0) lv_label_set_text(l, s.c_str());
 }
@@ -1063,6 +1072,7 @@ enum Kind {
   K_GO_CALENDAR,
   K_GO_WEATHER,
   K_SEC_TOGGLE,
+  K_ALERT_CLOSE,
   K_WAKE,
 };
 struct Tag {
@@ -1220,6 +1230,44 @@ inline bool sec_is_home(const std::string &s) { return s == sec.home_option; }
 inline const std::string &sec_shown() { return sec.pending.empty() ? sec.state : sec.pending; }
 inline bool sensor_open(const SecSensor &x) { return x.state == "on" || x.state == "open"; }
 
+// Smoke and water leak sensors: the Safety page, the red alarm screen and a status icon.
+static const int SAFE_SENSORS = 16;
+enum SafeKind { SK_SMOKE, SK_LEAK };
+struct SafeSensor {
+  std::string entity, name, ha_name, state;
+  int kind = SK_SMOKE;
+  bool dismissed = false;  // the X on the alarm screen was tapped for this alarm
+  std::string since;       // "HH:MM" when the alarm started
+};
+struct Safety {
+  bool used = false;  // "safety" block present in the JSON
+  SafeSensor sensors[SAFE_SENSORS];
+  int n = 0;
+};
+inline Safety safety;
+// binary_sensor smoke/moisture report "on"; some integrations use their own words
+inline bool safe_alarm(const std::string &s) {
+  return s == "on" || s == "detected" || s == "wet" || s == "smoke" || s == "leak" || s == "alarm" ||
+         s == "triggered";
+}
+inline bool safe_alarm(const SafeSensor &x) { return safe_alarm(x.state); }
+inline std::string safe_name(const SafeSensor &x) {
+  return !x.name.empty() ? x.name : !x.ha_name.empty() ? x.ha_name : x.entity;
+}
+inline bool alert_shown = false;  // the red alarm screen is up
+// Extra MDI glyphs (not in the Home Automation set); also listed in the YAML icon fonts.
+static const char *const G_SHIELD_CHECK = "\U000F0565";
+static const char *const G_WATER_ALERT = "\U000F1502";
+static const char *const G_CLOSE = "\U000F0156";
+
+// Room temperature and humidity sensors (JSON "room_temperature" / "room_humidity"),
+// shown next to the weather on the screensaver.
+struct Room {
+  std::string temp_entity, hum_entity;
+  float temp = NAN, hum = NAN;
+};
+inline Room room;
+
 struct CamBtn {
   bool used = false;
   std::string entity, name, icon_name;
@@ -1261,12 +1309,13 @@ inline bool config_loaded = false;
 // UI singletons
 struct HomeUI {
   lv_obj_t *clock, *date, *ev_card, *ev_time, *ev_title, *w_icon, *w_temp, *w_cond, *w_sub;
-  lv_obj_t *st_lock, *st_power, *st_door;  // status icons next to the clock
+  lv_obj_t *st_col, *st_lock, *st_power, *st_door, *st_safety;  // status icons next to the clock
 };
 inline HomeUI home_ui;
 struct SaverUI {
   lv_obj_t *greeting, *clock, *date, *w_icon, *w_temp, *w_cond, *w_sub;
-  lv_obj_t *st_lock, *st_power, *st_door;  // status icons, top right
+  lv_obj_t *room_sep, *room_t_icon, *room_t, *room_h_icon, *room_h;  // room sensors after the weather
+  lv_obj_t *st_lock, *st_power, *st_door, *st_safety;  // status icons, top right
 };
 inline SaverUI saver_ui;
 struct CalUI {
@@ -1297,6 +1346,16 @@ struct SecUI {
   lv_obj_t *row[SEC_ROWS], *row_icon[SEC_ROWS], *row_name[SEC_ROWS], *row_state[SEC_ROWS];
 };
 inline SecUI sec_ui;
+static const int SAFE_ROWS = 7;
+struct SafeUI {
+  lv_obj_t *circle, *icon, *state, *sub, *count, *footer;
+  lv_obj_t *row[SAFE_ROWS], *row_icon[SAFE_ROWS], *row_name[SAFE_ROWS], *row_state[SAFE_ROWS];
+};
+inline SafeUI safe_ui;
+struct AlertUI {
+  lv_obj_t *root, *icon, *title, *names, *since;
+};
+inline AlertUI alert_ui;
 inline std::vector<lv_obj_t *> header_clocks;
 inline lv_obj_t *dots_row = nullptr;
 inline lv_obj_t *dots[P_COUNT] = {};
@@ -1446,7 +1505,7 @@ inline void gesture_move(lv_indev_t *indev, const lv_point_t &p) {
   if (!gs.down) return;
   int dx = p.x - gs.start.x, dy = p.y - gs.start.y;
   if (dx * dx + dy * dy > TAP_SLOP * TAP_SLOP) gs.moved = true;
-  if (current_page == P_SAVER) return;
+  if (current_page == P_SAVER || alert_shown) return;
   if (!gs.dragging && std::abs(dx) >= DRAG_START && 2 * std::abs(dx) >= 3 * std::abs(dy)) {
     gs.dragging = true;
     lv_indev_wait_release(indev);  // the button under the finger lets go and gets no click
@@ -1824,32 +1883,40 @@ inline void render_calendar() {
     set_text(home_ui.ev_time, when);
     set_text(home_ui.ev_title, next->title);
   }
-  // ----- calendar page: today's events as cards, the rest as a list
+  // ----- calendar page: today's first two events as cards; the rest of today and the
+  // next days in the list on the right
   set_text(cal_ui.today_hdr, "TODAY • " + day_label(today));
   int card = 0;
+  std::vector<const CalEvent *> listed;
   for (auto &e : events) {
-    if (e.date != today || card >= 2) continue;
-    if (!e.all_day && !e.end.empty() && e.end <= now) continue;
-    show(cal_ui.card[card], true);
-    set_text(cal_ui.card_time[card], e.all_day ? "All day" : e.start + " - " + e.end);
-    set_text(cal_ui.card_title[card], e.title);
-    card++;
+    if (e.date < today) continue;
+    if (e.date == today) {
+      if (!e.all_day && !e.end.empty() && e.end <= now) continue;  // already over
+      if (card < 2) {
+        show(cal_ui.card[card], true);
+        set_text(cal_ui.card_time[card], e.all_day ? "All day" : e.start + " - " + e.end);
+        set_text(cal_ui.card_title[card], e.title);
+        card++;
+        continue;
+      }
+    }
+    listed.push_back(&e);
   }
   show(cal_ui.empty, card == 0);
   for (int k = card; k < 2; k++) show(cal_ui.card[k], false);
   int row = 0;
   std::string last_day;
-  for (auto &e : events) {
-    if (e.date <= today) continue;
+  for (const CalEvent *ep : listed) {
+    const CalEvent &e = *ep;
     if (row >= 9) break;
     if (e.date != last_day) {
       if (row >= 8) break;  // no room for a header plus a row
       last_day = e.date;
       show(cal_ui.row_time[row], true);
       show(cal_ui.row_text[row], false);
-      lv_obj_set_style_text_color(cal_ui.row_time[row], lv_color_hex(C_MUTED), 0);
+      lv_obj_set_style_text_color(cal_ui.row_time[row], lv_color_hex(e.date == today ? C_AMBER : C_MUTED), 0);
       lv_obj_set_width(cal_ui.row_time[row], 200);
-      set_text(cal_ui.row_time[row], day_label(e.date));
+      set_text(cal_ui.row_time[row], e.date == today ? "LATER TODAY" : day_label(e.date));
       row++;
     }
     show(cal_ui.row_time[row], true);
@@ -1985,13 +2052,137 @@ inline void render_status_icons() {
   lv_obj_t *locks[2] = {home_ui.st_lock, saver_ui.st_lock};
   lv_obj_t *pows[2] = {home_ui.st_power, saver_ui.st_power};
   lv_obj_t *doors[2] = {home_ui.st_door, saver_ui.st_door};
+  // smoke or water leak right now (also after the alarm screen was dismissed)
+  bool smoke = false, leak = false;
+  for (int i = 0; i < safety.n; i++)
+    if (safe_alarm(safety.sensors[i])) (safety.sensors[i].kind == SK_LEAK ? leak : smoke) = true;
+  lv_obj_t *safes[2] = {home_ui.st_safety, saver_ui.st_safety};
   for (int k = 0; k < 2; k++) {
     show(locks[k], lock_known);
     if (lock_known) set_icon(locks[k], lock_g, lock_c);
     show(pows[k], ps >= 0);
     if (ps >= 0) set_icon(pows[k], PS_ICON[ps], PS_COLOR[ps]);
     show(doors[k], open);
+    show(safes[k], smoke || leak);
+    if (smoke || leak) set_icon(safes[k], smoke ? icon("smoke-detector-variant-alert") : G_WATER_ALERT, C_ALERT);
   }
+  // Home's column holds 3 icons comfortably; with 4 it packs them closer
+  if (home_ui.st_col != nullptr)
+    lv_obj_set_style_pad_row(home_ui.st_col, (lock_known + (ps >= 0) + open + (smoke || leak)) > 3 ? 2 : 6, 0);
+}
+
+// ---- safety: smoke and water leak sensors
+inline void render_alert();
+inline void render_safety() {
+  render_status_icons();
+  render_alert();
+  if (safe_ui.state == nullptr) return;
+  int smoke = 0, leak = 0, alarms = 0, offline = 0;
+  for (int i = 0; i < safety.n; i++) {
+    const SafeSensor &x = safety.sensors[i];
+    (x.kind == SK_LEAK ? leak : smoke)++;
+    if (safe_alarm(x)) alarms++;
+    else if (!is_valid_state(x.state)) offline++;
+  }
+  bool smoke_on = false, leak_on = false;
+  for (int i = 0; i < safety.n; i++)
+    if (safe_alarm(safety.sensors[i])) (safety.sensors[i].kind == SK_LEAK ? leak_on : smoke_on) = true;
+  uint32_t c = alarms > 0 ? C_ALERT : safety.n == 0 ? C_MUTED : C_OK;
+  lv_obj_set_style_bg_color(safe_ui.circle, lv_color_hex(c), 0);
+  set_icon(safe_ui.icon, alarms == 0 ? G_SHIELD_CHECK : smoke_on ? icon("smoke-detector-variant-alert") : G_WATER_ALERT, c);
+  std::string st = alarms == 0 ? "All clear" : smoke_on && leak_on ? "Alarm" : smoke_on ? "Smoke!" : "Leak!";
+  set_text(safe_ui.state, st);
+  lv_obj_set_style_text_color(safe_ui.state, lv_color_hex(c), 0);
+  set_text(safe_ui.sub, alarms == 0 ? (safety.n == 0 ? std::string("No sensors in the config") : std::string("No smoke, no leaks"))
+                        : smoke_on && leak_on ? std::string("Smoke and water leak") : smoke_on ? std::string("Smoke detected") : std::string("Water leak detected"));
+  set_text(safe_ui.count, fmt("%d smoke  •  %d leak", smoke, leak));
+  // the list: alarms first, then sensors with no signal, then the rest
+  int shown = 0;
+  int total_rows = safety.n > SAFE_ROWS ? SAFE_ROWS - 1 : SAFE_ROWS;
+  for (int pass = 0; pass < 3; pass++)
+    for (int i = 0; i < safety.n && shown < total_rows; i++) {
+      const SafeSensor &x = safety.sensors[i];
+      bool al = safe_alarm(x), off = !al && !is_valid_state(x.state);
+      if ((pass == 0) != al || (pass == 1) != off) continue;
+      bool lk = x.kind == SK_LEAK;
+      set_icon(safe_ui.row_icon[shown], al ? (lk ? G_WATER_ALERT : icon("smoke-detector-variant-alert"))
+                                           : (lk ? icon("water-percent") : icon("smoke-detector-variant")),
+               al ? C_ALERT : off ? C_DIM : C_MUTED);
+      set_text(safe_ui.row_name[shown], safe_name(x));
+      set_text(safe_ui.row_state[shown], al ? (lk ? "LEAK" : "SMOKE") : off ? "No signal" : "OK");
+      lv_obj_set_style_text_color(safe_ui.row_state[shown], lv_color_hex(al ? C_ALERT : off ? C_MUTED : C_OK), 0);
+      lv_obj_set_style_bg_opa(safe_ui.row[shown], al ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+      show(safe_ui.row[shown], true);
+      shown++;
+    }
+  if (safety.n > SAFE_ROWS) {  // last row: "+N more"
+    int more = safety.n - shown;
+    set_icon(safe_ui.row_icon[shown], icon("smoke-detector-variant"), C_MUTED);
+    set_text(safe_ui.row_name[shown], fmt("+%d more", more));
+    set_text(safe_ui.row_state[shown], "");
+    lv_obj_set_style_bg_opa(safe_ui.row[shown], LV_OPA_TRANSP, 0);
+    show(safe_ui.row[shown], true);
+    shown++;
+  }
+  for (int r = shown; r < SAFE_ROWS; r++) show(safe_ui.row[r], false);
+  set_text(safe_ui.footer, offline > 0 ? fmt("%d with no signal", offline) : std::string());
+}
+
+// The red alarm screen: shown over any page while a smoke or leak sensor is alarming and
+// its alarm wasn't dismissed with the X. A new alarm (or the same sensor alarming again
+// after it cleared) brings it back.
+inline void render_alert() {
+  if (alert_ui.root == nullptr) return;
+  bool smoke = false, leak = false;
+  std::vector<const SafeSensor *> act;
+  for (int i = 0; i < safety.n; i++) {
+    const SafeSensor &x = safety.sensors[i];
+    if (!safe_alarm(x) || x.dismissed) continue;
+    act.push_back(&x);
+    (x.kind == SK_LEAK ? leak : smoke) = true;
+  }
+  if (act.empty()) {
+    if (alert_shown) lv_anim_delete(alert_ui.icon, nullptr);
+    show(alert_ui.root, false);
+    alert_shown = false;
+    return;
+  }
+  set_text(alert_ui.icon, smoke ? icon("smoke-detector-variant-alert") : G_WATER_ALERT);
+  set_text(alert_ui.title, smoke && leak ? "SMOKE AND WATER LEAK" : smoke ? "SMOKE DETECTED" : "WATER LEAK DETECTED");
+  std::string names, since;
+  for (size_t k = 0; k < act.size() && k < 3; k++) names += (k ? "\n" : "") + safe_name(*act[k]);
+  if (act.size() > 3) names += fmt("\n+%d more", (int) act.size() - 3);
+  for (auto *x : act)
+    if (!x->since.empty() && (since.empty() || x->since < since)) since = x->since;
+  set_text(alert_ui.names, names);
+  set_text(alert_ui.since, since.empty() ? std::string() : "Since " + since);
+  if (!alert_shown) {
+    alert_shown = true;
+    lv_obj_move_foreground(alert_ui.root);
+    show(alert_ui.root, true);
+    if (hooks.set_backlight) hooks.set_backlight(brightness_day);  // wake the screen
+    lv_anim_t a;  // the icon pulses
+    lv_anim_init(&a);
+    lv_anim_set_var(&a, alert_ui.icon);
+    lv_anim_set_values(&a, LV_OPA_40, LV_OPA_COVER);
+    lv_anim_set_exec_cb(&a, [](void *o, int32_t v) { lv_obj_set_style_opa((lv_obj_t *) o, (lv_opa_t) v, 0); });
+    lv_anim_set_duration(&a, 500);
+    lv_anim_set_reverse_duration(&a, 500);
+    lv_anim_set_repeat_count(&a, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_start(&a);
+  }
+}
+
+// Room sensors next to the weather on the screensaver.
+inline void render_room() {
+  bool t = !room.temp_entity.empty(), h = !room.hum_entity.empty();
+  show(saver_ui.room_sep, t || h);
+  show(saver_ui.room_t_icon, t);
+  show(saver_ui.room_t, t);
+  show(saver_ui.room_h_icon, h);
+  show(saver_ui.room_h, h);
+  set_text(saver_ui.room_t, num(room.temp, 1, "°"));
+  set_text(saver_ui.room_h, num(room.hum, 0, "%"));
 }
 
 inline void render_security() {
@@ -2100,7 +2291,10 @@ inline void render_clock() {
   std::string hm = t.strftime("%H:%M");
   set_text(home_ui.clock, hm);
   set_text(saver_ui.clock, hm);
-  set_text(home_ui.date, t.strftime("%A, %d %b"));
+  // Home: "Wednesday, 16 Dec" when it fits next to the status icons, else "Wed, 16 Dec"
+  std::string d = t.strftime("%A, %d %b");
+  if (text_width(fonts.f20, d) > 186) d = t.strftime("%a, %d %b");
+  set_text(home_ui.date, d);
   set_text(saver_ui.date, t.strftime("%A, %d %B"));
   set_text(saver_ui.greeting, greeting_for(t.hour));
   for (auto *l : header_clocks) set_text(l, hm);
@@ -2120,6 +2314,8 @@ inline void render_all() {
   render_energy();
   render_station();
   render_security();
+  render_safety();
+  render_room();
   render_camera();
   render_clock();
   render_dots();
@@ -2294,6 +2490,15 @@ inline void on_event(lv_event_t *e) {
       render_security();
       break;
     }
+    case K_ALERT_CLOSE:  // dismiss the alarms showing now; a new alarm shows the screen again
+      for (int i = 0; i < safety.n; i++)
+        if (safe_alarm(safety.sensors[i])) safety.sensors[i].dismissed = true;
+      render_alert();
+      if (current_page == P_SAVER) {
+        if (hooks.set_backlight) hooks.set_backlight(brightness_day);
+        go(P_HOME);
+      }
+      break;
     case K_WAKE:
       if (hooks.set_backlight) hooks.set_backlight(brightness_day);
       go(P_HOME);
@@ -2361,21 +2566,23 @@ inline void layout_home(int count) {
 inline void build_home() {
   lv_obj_t *s = screens[P_HOME];
   home_ui.clock = label(s, fonts.clock60, C_TEXT, 18, 12, 0, "--:--");
-  home_ui.date = label(s, fonts.f16, C_MUTED, 18, 80, 184, "");
-  // status icons right of the clock: alarm lock, power source, open door (top to bottom)
+  home_ui.date = label(s, fonts.f20, C_TEXT, 18, 80, 188, "");
+  // status icons right of the clock: alarm lock, power source, open door, smoke/leak
   lv_obj_t *col = lv_obj_create(s);
+  home_ui.st_col = col;
   plain(col);
   lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
   lv_obj_remove_flag(col, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_set_pos(col, 206, 16);
-  lv_obj_set_size(col, 28, 88);
+  lv_obj_set_pos(col, 206, 8);
+  lv_obj_set_size(col, 28, 102);
   lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_row(col, 6, 0);
   home_ui.st_lock = label(col, fonts.icon24, C_OK, 0, 0, 0, icon("shield-lock-open"));
   home_ui.st_power = label(col, fonts.icon24, C_OK, 0, 0, 0, "\U000F0079");
   home_ui.st_door = label(col, fonts.icon24, C_ALERT, 0, 0, 0, icon("door-open"));
-  for (auto *o : {home_ui.st_lock, home_ui.st_power, home_ui.st_door}) show(o, false);
+  home_ui.st_safety = label(col, fonts.icon24, C_ALERT, 0, 0, 0, G_WATER_ALERT);
+  for (auto *o : {home_ui.st_lock, home_ui.st_power, home_ui.st_door, home_ui.st_safety}) show(o, false);
   // next calendar event
   home_ui.ev_card = button(s, 18, 112, 216, 52, C_PANEL, 14);
   lv_obj_t *cal_icon = label(home_ui.ev_card, fonts.icon18, C_SKY, 12, 16, 0, icon("calendar"));
@@ -2732,6 +2939,74 @@ inline void build_security() {
   sec_ui.footer = label(r, fonts.f12, C_MUTED, 38, 216, 196, "");
 }
 
+inline void build_safety() {
+  lv_obj_t *s = screens[P_SAFETY];
+  header(P_SAFETY, "Safety");
+  // overall status
+  lv_obj_t *l = box(s, 18, 48, 186, 242, C_TILE, 16);
+  safe_ui.circle = box(l, 57, 16, 72, 72, C_OK, 36);
+  lv_obj_set_style_bg_opa(safe_ui.circle, LV_OPA_20, 0);
+  safe_ui.icon = label(safe_ui.circle, fonts.icon44, C_OK, 0, 0, 0, G_SHIELD_CHECK);
+  lv_obj_center(safe_ui.icon);
+  safe_ui.state = label(l, fonts.f28, C_OK, 0, 100, 186, "--");
+  lv_obj_set_style_text_align(safe_ui.state, LV_TEXT_ALIGN_CENTER, 0);
+  safe_ui.sub = label(l, fonts.f14, C_MUTED, 8, 138, 170, "");
+  lv_obj_set_style_text_align(safe_ui.sub, LV_TEXT_ALIGN_CENTER, 0);
+  safe_ui.count = label(l, fonts.f12, C_MUTED, 8, 200, 170, "");
+  lv_obj_set_style_text_align(safe_ui.count, LV_TEXT_ALIGN_CENTER, 0);
+  // every sensor
+  lv_obj_t *r = box(s, 216, 48, 246, 242, C_TILE, 16);
+  label(r, fonts.f14, C_MUTED, 14, 10, 120, "Sensors");
+  safe_ui.footer = label(r, fonts.f12, C_MUTED, 120, 12, 112, "");
+  lv_obj_set_style_text_align(safe_ui.footer, LV_TEXT_ALIGN_RIGHT, 0);
+  for (int k = 0; k < SAFE_ROWS; k++) {
+    safe_ui.row[k] = box(r, 8, 34 + k * 29, 230, 27, 0x2A1E22, 9);
+    safe_ui.row_icon[k] = label(safe_ui.row[k], fonts.icon18, C_MUTED, 8, 4, 0, icon("smoke-detector-variant"));
+    safe_ui.row_name[k] = label(safe_ui.row[k], fonts.f14, C_TEXT, 34, 5, 124, "");
+    safe_ui.row_state[k] = label(safe_ui.row[k], fonts.f12, C_OK, 160, 6, 62, "");
+    lv_obj_set_style_text_align(safe_ui.row_state[k], LV_TEXT_ALIGN_RIGHT, 0);
+    show(safe_ui.row[k], false);
+  }
+}
+
+// The red alarm screen sits on LVGL's top layer, above every page and the screensaver.
+inline void build_alert() {
+  lv_obj_t *o = lv_obj_create(lv_layer_top());
+  alert_ui.root = o;
+  plain(o);
+  lv_obj_set_size(o, LV_PCT(100), LV_PCT(100));
+  lv_obj_set_style_radius(o, 0, 0);
+  lv_obj_set_style_bg_color(o, lv_color_hex(0xB3261E), 0);
+  lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+  lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);  // swallow taps so the page below gets none
+  alert_ui.icon = label(o, fonts.icon44, 0xFFFFFF, 0, 0, 0, G_WATER_ALERT);
+  lv_obj_align(alert_ui.icon, LV_ALIGN_TOP_MID, 0, 34);
+  alert_ui.title = label(o, fonts.f28, 0xFFFFFF, 0, 96, 480, "");
+  lv_obj_set_style_text_align(alert_ui.title, LV_TEXT_ALIGN_CENTER, 0);
+  alert_ui.names = lv_label_create(o);
+  lv_obj_set_style_text_font(alert_ui.names, fonts.f20, 0);
+  lv_obj_set_style_text_color(alert_ui.names, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_set_style_text_align(alert_ui.names, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_line_space(alert_ui.names, 4, 0);
+  lv_obj_set_width(alert_ui.names, 440);
+  lv_label_set_long_mode(alert_ui.names, LV_LABEL_LONG_MODE_DOTS);
+  lv_obj_set_style_max_height(alert_ui.names, 104, 0);
+  lv_label_set_text(alert_ui.names, "");
+  lv_obj_align(alert_ui.names, LV_ALIGN_TOP_MID, 0, 142);
+  alert_ui.since = label(o, fonts.f16, 0xFFD9D6, 0, 278, 480, "");
+  lv_obj_set_style_text_align(alert_ui.since, LV_TEXT_ALIGN_CENTER, 0);
+  // the X, top right: a big round button that is easy to hit in the dark
+  lv_obj_t *x = button(o, 410, 14, 56, 56, 0xFFFFFF, 28);
+  lv_obj_set_style_bg_opa(x, LV_OPA_20, 0);
+  lv_obj_set_style_bg_color(x, lv_color_hex(0xFFFFFF), LV_STATE_PRESSED);
+  lv_obj_set_style_bg_opa(x, LV_OPA_50, LV_STATE_PRESSED);
+  lv_obj_set_ext_click_area(x, 14);
+  lv_obj_t *xi = label(x, fonts.icon24, 0xFFFFFF, 0, 0, 0, G_CLOSE);
+  lv_obj_center(xi);
+  bind(x, K_ALERT_CLOSE);
+  show(o, false);
+}
+
 inline void build_saver() {
   lv_obj_t *s = screens[P_SAVER];
   lv_obj_set_style_bg_color(s, lv_color_hex(0x000000), 0);
@@ -2739,14 +3014,14 @@ inline void build_saver() {
   lv_obj_set_style_text_align(saver_ui.greeting, LV_TEXT_ALIGN_CENTER, 0);
   saver_ui.clock = label(s, fonts.clock120, 0xD8DDE3, 0, 52, 480, "--:--");
   lv_obj_set_style_text_align(saver_ui.clock, LV_TEXT_ALIGN_CENTER, 0);
-  saver_ui.date = label(s, fonts.f20, 0x8A94A1, 0, 182, 480, "");
+  saver_ui.date = label(s, fonts.f28, 0xD8DDE3, 0, 180, 480, "");
   lv_obj_set_style_text_align(saver_ui.date, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_t *row = lv_obj_create(s);
   plain(row);
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
   lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_size(row, LV_SIZE_CONTENT, 48);
-  lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 226);
+  lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 232);
   lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_column(row, 12, 0);
@@ -2768,6 +3043,20 @@ inline void build_saver() {
   saver_ui.w_sub = lv_label_create(col);
   lv_obj_set_style_text_font(saver_ui.w_sub, fonts.f12, 0);
   lv_obj_set_style_text_color(saver_ui.w_sub, lv_color_hex(0x8A94A1), 0);
+  // room temperature and humidity (JSON room_temperature / room_humidity), after a divider
+  saver_ui.room_sep = lv_obj_create(row);
+  plain(saver_ui.room_sep);
+  lv_obj_remove_flag(saver_ui.room_sep, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_size(saver_ui.room_sep, 2, 36);
+  lv_obj_set_style_bg_color(saver_ui.room_sep, lv_color_hex(0x2A3038), 0);
+  lv_obj_set_style_bg_opa(saver_ui.room_sep, LV_OPA_COVER, 0);
+  saver_ui.room_t_icon = label(row, fonts.icon24, C_AMBER, 0, 0, 0, icon("home-thermometer"));
+  saver_ui.room_t = label(row, fonts.f28, 0xD8DDE3, 0, 0, 0, "");
+  saver_ui.room_h_icon = label(row, fonts.icon24, C_SKY, 0, 0, 0, icon("water-percent"));
+  saver_ui.room_h = label(row, fonts.f28, 0xD8DDE3, 0, 0, 0, "");
+  lv_obj_set_style_margin_right(saver_ui.room_t_icon, -8, 0);  // keep each icon close to its value
+  lv_obj_set_style_margin_right(saver_ui.room_h_icon, -8, 0);
+  for (auto *o : {saver_ui.room_sep, saver_ui.room_t_icon, saver_ui.room_t, saver_ui.room_h_icon, saver_ui.room_h}) show(o, false);
   for (auto *l : {saver_ui.w_icon, saver_ui.w_temp, saver_ui.w_cond, saver_ui.w_sub}) lv_label_set_text(l, "");
   // status icons, top right
   lv_obj_t *sc = lv_obj_create(s);
@@ -2775,14 +3064,15 @@ inline void build_saver() {
   lv_obj_set_style_bg_opa(sc, LV_OPA_TRANSP, 0);
   lv_obj_remove_flag(sc, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_pos(sc, 434, 16);
-  lv_obj_set_size(sc, 30, 100);
+  lv_obj_set_size(sc, 30, 136);
   lv_obj_set_flex_flow(sc, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_flex_align(sc, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_row(sc, 10, 0);
   saver_ui.st_lock = label(sc, fonts.icon24, C_OK, 0, 0, 0, icon("shield-lock-open"));
   saver_ui.st_power = label(sc, fonts.icon24, C_OK, 0, 0, 0, "\U000F0079");
   saver_ui.st_door = label(sc, fonts.icon24, C_ALERT, 0, 0, 0, icon("door-open"));
-  for (auto *o : {saver_ui.st_lock, saver_ui.st_power, saver_ui.st_door}) show(o, false);
+  saver_ui.st_safety = label(sc, fonts.icon24, C_ALERT, 0, 0, 0, G_WATER_ALERT);
+  for (auto *o : {saver_ui.st_lock, saver_ui.st_power, saver_ui.st_door, saver_ui.st_safety}) show(o, false);
   // any tap wakes the screen
   lv_obj_add_flag(s, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(s, on_event, LV_EVENT_CLICKED, new Tag{K_WAKE, 0, 0});
@@ -2833,8 +3123,10 @@ inline void build_ui() {
   build_station();
   build_camera();
   build_security();
+  build_safety();
   build_saver();
   build_dots();
+  build_alert();  // last: above the page dots
 }
 
 // ------------------------------------------------------------------ Home Assistant state
@@ -3005,6 +3297,34 @@ inline void subscribe_all() {
         });
     }
   }
+  for (int i = 0; i < safety.n; i++) {
+    subscribe(safety.sensors[i].entity, nullptr, [i](const std::string &s) {
+      SafeSensor &x = safety.sensors[i];
+      bool was = safe_alarm(x.state), now = safe_alarm(s);
+      x.state = s;
+      if (now && !was) {  // a new alarm: show the alarm screen even if an earlier one was dismissed
+        x.dismissed = false;
+        x.since = time_hm();
+      }
+      if (!now) x.dismissed = false, x.since.clear();
+      render_safety();
+    });
+    if (safety.sensors[i].name.empty())
+      subscribe(safety.sensors[i].entity, "friendly_name", [i](const std::string &s) {
+        safety.sensors[i].ha_name = is_valid_state(s) ? s : "";
+        render_safety();
+      });
+  }
+  if (!room.temp_entity.empty())
+    subscribe(room.temp_entity, nullptr, [](const std::string &s) {
+      room.temp = to_f(s);
+      render_room();
+    });
+  if (!room.hum_entity.empty())
+    subscribe(room.hum_entity, nullptr, [](const std::string &s) {
+      room.hum = to_f(s);
+      render_room();
+    });
   for (int k = 0; k < 2; k++) {
     if (cams[k].used)
       subscribe(cams[k].entity, "entity_picture", [k](const std::string &s) { cams[k].picture = s; });
@@ -3089,7 +3409,7 @@ inline void tick() {
     std::string url = camera_url();
     if (!url.empty()) hooks.fetch_camera(url);
   }
-  if (saver_after_s > 0 && current_page != P_SAVER) {
+  if (saver_after_s > 0 && current_page != P_SAVER && !alert_shown) {
     lv_display_t *d = lv_display_get_default();
     if (d != nullptr && lv_display_get_inactive_time(d) > (uint32_t) saver_after_s * 1000) {
       if (hooks.set_backlight) hooks.set_backlight(saver_brightness());
@@ -3178,6 +3498,26 @@ inline bool apply_config(const std::string &text) {
       }
     }
   }
+  JsonObjectConst fj = root["safety"].as<JsonObjectConst>();
+  if (!fj.isNull()) {  // {"smoke": [...], "leak": [...]}, each "entity" or {"entity", "name"}
+    safety.used = true;
+    safety.n = 0;
+    static const char *const KINDS[2] = {"smoke", "leak"};
+    for (int kind = 0; kind < 2; kind++)
+      for (JsonVariantConst x : fj[KINDS[kind]].as<JsonArrayConst>()) {
+        if (safety.n >= SAFE_SENSORS) break;
+        SafeSensor &ss = safety.sensors[safety.n++];
+        ss.kind = kind;
+        if (x.is<const char *>()) {
+          ss.entity = str(x);
+        } else {
+          ss.entity = str(x["entity"]);
+          ss.name = str(x["name"]);
+        }
+      }
+  }
+  room.temp_entity = str(root["room_temperature"]);
+  room.hum_entity = str(root["room_humidity"]);
   if (!root["rotation"].isNull() && hooks.set_rotation) hooks.set_rotation(root["rotation"] | 90);
 
   order.clear();
@@ -3265,6 +3605,8 @@ inline bool apply_config(const std::string &text) {
       order.push_back(P_STATION);
     } else if (type == "security") {
       order.push_back(P_SECURITY);
+    } else if (type == "safety") {
+      order.push_back(P_SAFETY);
     }
   }
   if (order.empty()) order.push_back(P_HOME);

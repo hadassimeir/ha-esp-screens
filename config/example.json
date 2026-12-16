@@ -9,6 +9,17 @@
   "night_screensaver_brightness": 5,
   "night_lights_on_brightness": 30,
   "night_lights": ["light.bedroom_main", "light.bedroom_bed"],
+  "room_temperature": "sensor.bedroom_temperature",
+  "room_humidity": "sensor.bedroom_humidity",
+  "safety": {
+    "smoke": [
+      { "entity": "binary_sensor.bedroom_smoke", "name": "Bedroom" },
+      { "entity": "binary_sensor.kitchen_smoke", "name": "Kitchen" }
+    ],
+    "leak": [
+      { "entity": "binary_sensor.under_sink_moisture", "name": "Under the sink" }
+    ]
+  },
   "security": {
     "entity": "input_select.security_system",
     "home_option": "Home",
@@ -102,6 +113,7 @@
         { "entity": "siren.front_yard_siren", "name": "Siren", "icon": "alarm-light" }
       ]
     },
-    { "type": "security" }
+    { "type": "security" },
+    { "type": "safety" }
   ]
 }
