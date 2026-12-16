@@ -139,6 +139,9 @@ font:
     size: 24
     glyphs: &icon_glyphs_all
       - "\U000F012C" # check
+      - "\U000F0565" # shield-check (safety: all clear)
+      - "\U000F1502" # water-alert (water leak)
+      - "\U000F0156" # close (dismiss the alarm screen)
       - "\U000F0B69" # camera-control
       - "\U000F0108" # camera-switch
       - "\U000F0D5D" # camera-outline
@@ -913,6 +916,9 @@ font:
       - "\U000F059D" # weather-windy
       - "\U000F0592" # weather-hail
       - "\U000F05D6" # alert-circle-outline
+      - "\U000F0565" # shield-check
+      - "\U000F1502" # water-alert
+      - "\U000F1930" # smoke-detector-variant-alert
 
 # ---------- Camera ----------
 # The feed itself is downloaded and decoded in the background by bedside/camfeed.h.
@@ -1165,6 +1171,8 @@ lvgl:
       skip: true
     - id: p_security
       skip: true
+    - id: p_safety
+      skip: true
     - id: p_saver
       skip: true
       # Never shown. ESPHome only compiles the LVGL widget types and layouts that appear in
@@ -1188,7 +1196,7 @@ lvgl:
         esphome::lvgl::LvPageType *pages[P_COUNT] = {id(p_home), id(p_climate1), id(p_climate2), id(p_lights1),
                                       id(p_lights2), id(p_bed1), id(p_bed2), id(p_calendar),
                                       id(p_weather), id(p_station), id(p_energy), id(p_camera),
-                                      id(p_security), id(p_saver)};
+                                      id(p_security), id(p_safety), id(p_saver)};
         for (int i = 0; i < P_COUNT; i++) screens[i] = pages[i]->obj;
         fonts.f12 = &lv_font_montserrat_12;
         fonts.f14 = &lv_font_montserrat_14;

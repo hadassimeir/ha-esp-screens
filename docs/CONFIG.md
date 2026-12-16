@@ -17,6 +17,9 @@ Top level:
 | `night_lights` | List of light (or switch) entities for this room, e.g. `["light.a", "light.b"]`. At night, while any of them is on, the screensaver uses `night_lights_on_brightness` instead | none |
 | `night_lights_on_brightness` | Backlight % at night while any of `night_lights` is on | same as `screensaver_brightness` |
 | `security` | Alarm and door/window sensors, see below. Used by the Security page and the status icons | none |
+| `room_temperature` | Temperature sensor of this room, shown with the humidity next to the weather on the screensaver | none |
+| `room_humidity` | Humidity sensor of this room, shown next to the room temperature on the screensaver | none |
+| `safety` | Smoke and water leak sensors, see below. Used by the Safety page, the red alarm screen and a status icon | none |
 | `pages` | List of pages, in swipe order | |
 
 `security` block:
@@ -39,6 +42,30 @@ Top level:
 - `sensors`: up to 16 door/window sensors. "on" or "open" counts as open. A sensor without a
   `name` uses its Home Assistant name. Sensors with no signal are not listed.
 
+`safety` block:
+
+```json
+"safety": {
+  "smoke": [
+    { "entity": "binary_sensor.kitchen_smoke", "name": "Kitchen" },
+    "binary_sensor.hallway_smoke"
+  ],
+  "leak": [
+    { "entity": "binary_sensor.under_sink_moisture", "name": "Under the sink" }
+  ]
+}
+```
+
+- Up to 16 sensors in all (smoke and leak together). "on" counts as an alarm (also "detected",
+  "wet", "smoke", "leak", "alarm" or "triggered"). A sensor without a `name` uses its Home Assistant name.
+- **Alarm screen**: when a sensor goes into alarm, a red screen covers whatever page is showing
+  (the screensaver too) and turns the backlight up. It says what was detected (smoke, water leak
+  or both), where, and since when. The X at the top right dismisses it. It comes back when another
+  sensor alarms, or when the same sensor clears and alarms again. While it shows, the screensaver
+  does not start and swipes do nothing.
+
+![Safety page](screenshots/safety.png) ![Alarm screen](screenshots/alarm.png)
+
 Status icons (Home, right of the clock, and the screensaver, top right), top to bottom:
 
 - Alarm: green open shield when the alarm is at `home_option`, red locked shield otherwise. Needs `security`.
@@ -46,6 +73,8 @@ Status icons (Home, right of the clock, and the screensaver, top right), top to 
   (battery discharging), red pylon (grid import). Uses the `energy` page's `solar_power`,
   `battery_power` and `grid_power`, so it needs an `energy` page.
 - Red open door: only while at least one sensor is open.
+- Red smoke detector or water drop: while a `safety` sensor is in alarm (also after the alarm
+  screen was dismissed).
 
 Tapping the weather card on Home opens the Weather page (if it is in `pages`).
 
@@ -62,6 +91,7 @@ Page types (the order in `pages` is the swipe order; the screensaver is automati
 | `energy` | `solar_power`, `home_power`, `battery_soc`, `battery_power`, `grid_power`, `used_today`, `solar_today`, `bought_today`, `used_yesterday`, `power_unit` ("W" or "kW"), `battery_charge_negative` | 1 |
 | `station` | Weather station, one entity per value: `temperature`, `feels_like`, `humidity`, `dew_point`, `wind_speed`, `wind_gust`, `wind_direction` (degrees), `wind_cardinal` (optional text like "WSW"; otherwise worked out from the degrees), `rain_today`, `rain_rate`, `pressure`, `uv_index`, `heat_index`, `battery`; optional `name`, `wind_unit` ("kn"), `pressure_unit` ("hPa"), `rain_unit` ("mm") | 1 |
 | `security` | No keys: uses the top-level `security` block. Alarm status with an Arm/Disarm button and the list of open doors and windows | 1 |
+| `safety` | No keys: uses the top-level `safety` block. All clear / Smoke / Leak status and every sensor with its state (alarms first, then sensors with no signal) | 1 |
 | `camera` | `cameras`: up to 2 `{entity, name}`, `buttons`: up to 2 `{entity, name, icon}`, `refresh_seconds` (how often the picture updates while playing; the feed only starts when PLAY is tapped and stops when you leave the page) | 1 |
 
 Tiles and camera buttons toggle any entity (light, switch, fan, siren, cover...). Scenes and
