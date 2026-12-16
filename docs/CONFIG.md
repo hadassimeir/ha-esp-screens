@@ -82,3 +82,17 @@ The JSON must stay under about 7.9 KB.
 - Changing the Home Assistant address or the device's API key.
 
 A complete example is in [`config/example.json`](../config/example.json).
+
+## Touch and swipes
+
+- **Changing pages**: drag sideways across `swipe_distance` % of the screen width (70% by
+  default). While you drag, a tab with an arrow grows from the edge the next page comes from;
+  it turns blue once the drag is long enough, and the page changes when you lift your finger.
+  Drag back before lifting to cancel. Up/down drags never change the page.
+- **Taps**: a touch counts as a tap if the finger moves less than about 28 px. A touch that
+  turns into a page drag never presses the button it started on.
+- **Waiting for Home Assistant**: after a tap, three pulsing dots show on the control until
+  Home Assistant reports that entity again (at most 4 seconds).
+
+![Dragging to the next page](screenshots/swipe.png) ![Tap waiting for Home Assistant](screenshots/tap-waiting.png)
+

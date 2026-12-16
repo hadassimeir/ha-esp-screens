@@ -16,7 +16,7 @@ edit its JSON file. **No recompile and no reflash.**
 - **Repeat pages**: two AC pages, two light grids or two bed lights on the same screen.
 - **Swipe** left and right between pages; tap tiles to toggle. Only a long, deliberate drag
   (70% of the screen by default) turns the page, and an arrow on the screen edge shows how far
-  you are. Taps show the new state straight away, with a small spinner on the control until
+  you are. Taps show the new state straight away, with three pulsing dots on the control until
   Home Assistant confirms.
 - **About 700 Material Design icons** ("Home Automation" set), by name (`"mdi:ceiling-fan"`), or
   the icon the entity already has in Home Assistant.
