@@ -996,7 +996,7 @@ inline std::string domain_of(const std::string &entity) {
 
 // ------------------------------------------------------------------ LVGL builders
 inline void plain(lv_obj_t *o) {
-  lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_scrollable(o, false);
   lv_obj_set_style_border_width(o, 0, 0);
   lv_obj_set_style_shadow_width(o, 0, 0);
   lv_obj_set_style_outline_width(o, 0, 0);
@@ -1006,7 +1006,7 @@ inline void plain(lv_obj_t *o) {
 inline lv_obj_t *box(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, int radius) {
   lv_obj_t *o = lv_obj_create(p);
   plain(o);
-  lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(o, false);
   lv_obj_set_pos(o, x, y);
   lv_obj_set_size(o, w, h);
   lv_obj_set_style_bg_color(o, lv_color_hex(bg), 0);
@@ -1050,9 +1050,9 @@ inline void set_text(lv_obj_t *l, const std::string &s) {
 inline void show(lv_obj_t *o, bool visible) {
   if (o == nullptr) return;
   if (visible)
-    lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(o, false);
   else
-    lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_hidden(o, true);
 }
 
 // Click/release dispatch: each control carries a small record with its kind and indexes.
@@ -1083,7 +1083,7 @@ struct Tag {
 void on_event(lv_event_t *e);
 
 inline void bind(lv_obj_t *o, Kind k, int a = 0, int b = 0, lv_event_code_t code = LV_EVENT_CLICKED) {
-  lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(o, true);
   lv_obj_add_event_cb(o, on_event, code, new Tag{k, a, b});
 }
 
@@ -1467,7 +1467,7 @@ inline void show_drag(int dx) {
   if (drag_tab == nullptr) {
     drag_tab = lv_obj_create(lv_layer_top());
     plain(drag_tab);
-    lv_obj_remove_flag(drag_tab, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(drag_tab, false);
     lv_obj_set_style_radius(drag_tab, 18, 0);
     lv_obj_set_style_bg_opa(drag_tab, LV_OPA_COVER, 0);
     drag_arrow = lv_label_create(drag_tab);
@@ -1635,8 +1635,8 @@ inline void set_busy(lv_obj_t *obj, const std::string &entity, std::function<boo
   int dot = small >= 70 ? 5 : 4, gap = small >= 70 ? 4 : 3;
   lv_obj_t *sp = lv_obj_create(obj);
   plain(sp);
-  lv_obj_remove_flag(sp, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_flag(sp, LV_OBJ_FLAG_IGNORE_LAYOUT);
+  lv_obj_set_clickable(sp, false);
+  lv_obj_set_ignore_layout(sp, true);
   lv_obj_set_size(sp, 3 * dot + 2 * gap + 10, dot + 10);
   lv_obj_set_style_radius(sp, LV_RADIUS_CIRCLE, 0);
   lv_obj_set_style_bg_color(sp, lv_color_hex(0x000000), 0);
@@ -1645,7 +1645,7 @@ inline void set_busy(lv_obj_t *obj, const std::string &entity, std::function<boo
   for (int k = 0; k < 3; k++) {
     lv_obj_t *d = lv_obj_create(sp);
     plain(d);
-    lv_obj_remove_flag(d, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(d, false);
     lv_obj_set_size(d, dot, dot);
     lv_obj_set_pos(d, 5 + k * (dot + gap), 5);
     lv_obj_set_style_radius(d, LV_RADIUS_CIRCLE, 0);
@@ -2572,7 +2572,7 @@ inline void build_home() {
   home_ui.st_col = col;
   plain(col);
   lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
-  lv_obj_remove_flag(col, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(col, false);
   lv_obj_set_pos(col, 206, 8);
   lv_obj_set_size(col, 28, 102);
   lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
@@ -2686,7 +2686,7 @@ inline void build_bed(int i) {
   lv_obj_set_pos(b.bar, 94, 183);
   lv_obj_set_size(b.bar, 292, 14);
   lv_bar_set_range(b.bar, 0, 100);
-  lv_obj_remove_flag(b.bar, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(b.bar, false);
   lv_obj_set_style_bg_color(b.bar, lv_color_hex(C_TILE2), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(b.bar, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_radius(b.bar, 7, LV_PART_MAIN);
@@ -2857,7 +2857,7 @@ inline void build_station() {
   lv_obj_t *w = box(s, 292, 48, 170, 132, C_TILE, 16);
   st_ui.ring = lv_obj_create(w);
   plain(st_ui.ring);
-  lv_obj_remove_flag(st_ui.ring, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(st_ui.ring, false);
   lv_obj_set_pos(st_ui.ring, 8, 24);
   lv_obj_set_size(st_ui.ring, 84, 84);
   lv_obj_set_style_radius(st_ui.ring, LV_RADIUS_CIRCLE, 0);
@@ -2909,8 +2909,8 @@ inline void build_security() {
   lv_obj_t *row = lv_obj_create(sec_ui.btn);
   plain(row);
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-  lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_flag(row, LV_OBJ_FLAG_EVENT_BUBBLE);
+  lv_obj_set_clickable(row, false);
+  lv_obj_set_event_bubble(row, true);
   lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
   lv_obj_center(row);
   lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
@@ -2978,7 +2978,7 @@ inline void build_alert() {
   lv_obj_set_style_radius(o, 0, 0);
   lv_obj_set_style_bg_color(o, lv_color_hex(0xB3261E), 0);
   lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-  lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);  // swallow taps so the page below gets none
+  lv_obj_set_clickable(o, true);  // swallow taps so the page below gets none
   alert_ui.icon = label(o, fonts.icon44, 0xFFFFFF, 0, 0, 0, G_WATER_ALERT);
   lv_obj_align(alert_ui.icon, LV_ALIGN_TOP_MID, 0, 34);
   alert_ui.title = label(o, fonts.f28, 0xFFFFFF, 0, 96, 480, "");
@@ -3019,7 +3019,7 @@ inline void build_saver() {
   lv_obj_t *row = lv_obj_create(s);
   plain(row);
   lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
-  lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(row, false);
   lv_obj_set_size(row, LV_SIZE_CONTENT, 48);
   lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 232);
   lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
@@ -3034,7 +3034,7 @@ inline void build_saver() {
   lv_obj_t *col = lv_obj_create(row);
   plain(col);
   lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
-  lv_obj_remove_flag(col, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(col, false);
   lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
   lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
   saver_ui.w_cond = lv_label_create(col);
@@ -3046,7 +3046,7 @@ inline void build_saver() {
   // room temperature and humidity (JSON room_temperature / room_humidity), after a divider
   saver_ui.room_sep = lv_obj_create(row);
   plain(saver_ui.room_sep);
-  lv_obj_remove_flag(saver_ui.room_sep, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(saver_ui.room_sep, false);
   lv_obj_set_size(saver_ui.room_sep, 2, 36);
   lv_obj_set_style_bg_color(saver_ui.room_sep, lv_color_hex(0x2A3038), 0);
   lv_obj_set_style_bg_opa(saver_ui.room_sep, LV_OPA_COVER, 0);
@@ -3062,7 +3062,7 @@ inline void build_saver() {
   lv_obj_t *sc = lv_obj_create(s);
   plain(sc);
   lv_obj_set_style_bg_opa(sc, LV_OPA_TRANSP, 0);
-  lv_obj_remove_flag(sc, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(sc, false);
   lv_obj_set_pos(sc, 434, 16);
   lv_obj_set_size(sc, 30, 136);
   lv_obj_set_flex_flow(sc, LV_FLEX_FLOW_COLUMN);
@@ -3074,7 +3074,7 @@ inline void build_saver() {
   saver_ui.st_safety = label(sc, fonts.icon24, C_ALERT, 0, 0, 0, G_WATER_ALERT);
   for (auto *o : {saver_ui.st_lock, saver_ui.st_power, saver_ui.st_door, saver_ui.st_safety}) show(o, false);
   // any tap wakes the screen
-  lv_obj_add_flag(s, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(s, true);
   lv_obj_add_event_cb(s, on_event, LV_EVENT_CLICKED, new Tag{K_WAKE, 0, 0});
 }
 
@@ -3082,7 +3082,7 @@ inline void build_dots() {
   dots_row = lv_obj_create(lv_layer_top());
   plain(dots_row);
   lv_obj_set_style_bg_opa(dots_row, LV_OPA_TRANSP, 0);
-  lv_obj_remove_flag(dots_row, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_clickable(dots_row, false);
   lv_obj_set_size(dots_row, 300, 6);
   lv_obj_align(dots_row, LV_ALIGN_BOTTOM_MID, 0, -8);
   lv_obj_set_flex_flow(dots_row, LV_FLEX_FLOW_ROW);
@@ -3091,7 +3091,7 @@ inline void build_dots() {
   for (int i = 0; i < P_COUNT; i++) {
     dots[i] = lv_obj_create(dots_row);
     plain(dots[i]);
-    lv_obj_remove_flag(dots[i], LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_clickable(dots[i], false);
     lv_obj_set_size(dots[i], 6, 6);
     lv_obj_set_style_radius(dots[i], 3, 0);
     lv_obj_set_style_bg_opa(dots[i], LV_OPA_COVER, 0);
@@ -3104,7 +3104,7 @@ inline void build_ui() {
   for (int p = 0; p < P_COUNT; p++) {
     lv_obj_t *s = screens[p];
     if (s == nullptr) continue;
-    lv_obj_remove_flag(s, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_scrollable(s, false);
     lv_obj_set_style_bg_color(s, lv_color_hex(C_BG), 0);
     lv_obj_set_style_bg_opa(s, LV_OPA_COVER, 0);
     lv_obj_set_style_text_color(s, lv_color_hex(C_TEXT), 0);
