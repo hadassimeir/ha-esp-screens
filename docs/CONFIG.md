@@ -10,6 +10,7 @@ Top level:
 | `brightness` | Backlight %, normal use | 100 |
 | `screensaver_after` | Seconds without a touch before the screensaver (0 = never) | 300 |
 | `page_animation` | `"none"`: pages change instantly (default, smoothest on this screen). `"slide"`: short slide | none |
+| `swipe_distance` | How far a finger must drag sideways to change the page, in % of the screen width (20 to 95) | 70 |
 | `greeting_name` | Name in the screensaver greeting: "Good morning" 5:00-9:59, "Good evening" 17:00-19:59, "Good night" 20:00-1:59, "Hi" at other times. Leave out for no greeting | none |
 | `screensaver_brightness` | Backlight % during the screensaver in daytime (sunrise to sunset) | 30 |
 | `night_screensaver_brightness` | Backlight % during the screensaver between sunset and sunrise (from Home Assistant's `sun.sun`) while all `night_lights` are off | same as `screensaver_brightness` |

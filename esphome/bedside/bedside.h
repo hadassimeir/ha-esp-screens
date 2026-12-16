@@ -1344,94 +1344,261 @@ inline void swipe(int dir) {  // dir +1: next page, -1: previous
 }
 
 // Touch handling. LVGL's own gesture detector needs a fast flick and fires on noise, so
-// swipes are detected here instead:
-//  - while the finger is down, a timer samples it every 15 ms; once it has moved
-//    SWIPE_COMMIT px sideways (clearly more sideways than up/down) on two samples in a row,
-//    the page turns right away and the rest of that touch is ignored;
-//  - if the finger moved more than TAP_SLOP px, the touch is never a tap.
-static const int TAP_SLOP = 16;
-static const int SWIPE_COMMIT = 45;
-inline lv_indev_t *touch_indev = nullptr;
-inline lv_point_t touch_start{0, 0};
-inline bool touch_down = false;
-inline bool touch_moved = false;
-inline bool touch_swiped = false;
-inline int touch_hits = 0;
-inline lv_point_t touch_last{0, 0};
-inline uint32_t touch_first_hit = 0;
+// touches are handled here in three layers.
+//
+// 1. Cleaning the panel's readings (wraps the touchscreen's LVGL read callback):
+//    - a reading that jumps far from the last one is held back until the next reading
+//      says what it was: back near the old point means a one-off glitch (dropped);
+//      staying near the new point means the panel missed a lift and this is a new
+//      touch somewhere else (reported as lift + new press, so it is never a "drag");
+//      still moving means a fast real drag (kept);
+//    - a lift must be read twice in a row (one empty reading mid-press is a bounce), and
+//      the lift keeps the last good position.
+// 2. Page swipes: only a long, mostly sideways drag turns the page. The finger has to
+//    travel swipe_distance % of the screen width (JSON, default 70). While dragging, a tab
+//    with an arrow grows from the edge the next page comes from and turns blue once the
+//    drag is long enough; the page turns when the finger lifts. Dragging back cancels.
+// 3. Taps: a touch is a tap unless the finger moved more than TAP_SLOP px. As soon as a
+//    touch turns into a sideways drag, the button under the finger lets go.
+static const int TAP_SLOP = 28;    // px of wobble a tap may have
+static const int DRAG_START = 32;  // px sideways before a touch counts as a page drag
+static const int JUMP_PX = 90;     // a reading this far from the last one is suspicious
+static const int SETTLE_PX = 30;   // "near" for the jump checks above
+inline int swipe_pct = 70;         // JSON "swipe_distance": % of the screen width
 
-// returns +1 / -1 when the move from the press point is a swipe, else 0
-inline int swipe_dir(const lv_point_t &p) {
-  int dx = p.x - touch_start.x, dy = p.y - touch_start.y;
-  if (dx * dx + dy * dy > TAP_SLOP * TAP_SLOP) touch_moved = true;
-  if (std::abs(dx) >= SWIPE_COMMIT && std::abs(dx) >= 2 * std::abs(dy)) return dx < 0 ? +1 : -1;
-  return 0;
+inline lv_indev_t *touch_indev = nullptr;
+inline lv_indev_read_cb_t touch_raw_read = nullptr;
+
+struct TouchFilter {
+  bool down = false;        // what LVGL was last told
+  bool held = false;        // a far reading is waiting to be confirmed
+  bool relift = false;      // report one lift, then press at `pending`
+  int up_reads = 0;         // empty readings in a row
+  lv_point_t last{0, 0};    // last point given to LVGL
+  lv_point_t pending{0, 0}; // the held far reading
+};
+inline TouchFilter tf;
+
+struct Gesture {
+  bool down = false;
+  bool moved = false;     // past TAP_SLOP: never a tap
+  bool dragging = false;  // a page drag is under way
+  lv_point_t start{0, 0};
+  int dx = 0;
+};
+inline Gesture gs;
+
+inline int dist2(const lv_point_t &a, const lv_point_t &b) {
+  int dx = a.x - b.x, dy = a.y - b.y;
+  return dx * dx + dy * dy;
 }
 
-inline void touch_timer(lv_timer_t *) {
-  lv_indev_t *indev = touch_indev;
-  if (indev == nullptr || !touch_down || touch_swiped) return;
-  if (lv_indev_get_state(indev) != LV_INDEV_STATE_PRESSED) return;
-  lv_point_t p;
-  lv_indev_get_point(indev, &p);
-  int d = swipe_dir(p);
-  // two different touch readings in a row must agree: a one-off jump in the
-  // touch data (seen on this panel) is not a swipe
-  // (or one reading that stays put for 60 ms)
-  uint32_t now = lv_tick_get();
-  if (d == 0) {
-    touch_hits = 0;
-  } else if (touch_hits == 0) {
-    touch_hits = 1;
-    touch_last = p;
-    touch_first_hit = now;
-  } else if (p.x != touch_last.x || p.y != touch_last.y || now - touch_first_hit >= 60) {
-    touch_hits = 2;
+// ---- drag feedback: a tab on the screen edge
+inline lv_obj_t *drag_tab = nullptr;
+inline lv_obj_t *drag_arrow = nullptr;
+
+inline int screen_w() {
+  lv_obj_t *s = lv_screen_active();
+  int w = s != nullptr ? lv_obj_get_width(s) : 0;
+  return w > 0 ? w : 480;
+}
+inline int swipe_px() { return screen_w() * swipe_pct / 100; }
+
+inline void show_drag(int dx) {
+  if (drag_tab == nullptr) {
+    drag_tab = lv_obj_create(lv_layer_top());
+    plain(drag_tab);
+    lv_obj_remove_flag(drag_tab, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_radius(drag_tab, 18, 0);
+    lv_obj_set_style_bg_opa(drag_tab, LV_OPA_COVER, 0);
+    drag_arrow = lv_label_create(drag_tab);
+    lv_obj_set_style_text_font(drag_arrow, fonts.f20, 0);
+    lv_obj_center(drag_arrow);
   }
-  if (touch_hits < 2 || current_page == P_SAVER) return;
-  touch_swiped = true;
-  lv_indev_wait_release(indev);  // the button under the finger gets no click
-  swipe(d);
+  if (dx == 0) {
+    show(drag_tab, false);
+    return;
+  }
+  int need = swipe_px();
+  int prog = std::min(100, std::abs(dx) * 100 / std::max(1, need));
+  bool ready = prog >= 100;
+  int w = 20 + 36 * prog / 100;  // 20..56 px, half of it off screen
+  lv_obj_set_size(drag_tab, w + 18, 76);
+  // finger moving left (dx < 0) brings in the next page from the right
+  lv_obj_align(drag_tab, dx < 0 ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, dx < 0 ? 18 : -18, 0);
+  lv_obj_set_style_bg_color(drag_tab, lv_color_hex(ready ? C_BLUE : C_TILE2), 0);
+  lv_obj_set_style_text_color(drag_arrow, lv_color_hex(ready ? C_BLUE_TEXT : C_TEXT), 0);
+  lv_obj_set_style_opa(drag_tab, (lv_opa_t) (110 + 145 * prog / 100), 0);
+  lv_label_set_text(drag_arrow, dx < 0 ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT);
+  lv_obj_align(drag_arrow, LV_ALIGN_CENTER, dx < 0 ? -9 : 9, 0);
+  show(drag_tab, true);
 }
 
 inline void deferred_swipe(void *dir) { swipe((int) (intptr_t) dir); }
 
-inline void on_touch(lv_event_t *e) {
-  lv_indev_t *indev = (lv_indev_t *) lv_event_get_target(e);
-  lv_event_code_t code = lv_event_get_code(e);
-  lv_point_t p;
-  lv_indev_get_point(indev, &p);
-  if (code == LV_EVENT_PRESSED) {
-    touch_start = p;
-    touch_down = true;
-    touch_moved = false;
-    touch_swiped = false;
-    touch_hits = 0;
+// ---- layer 2/3: what a touch means, fed with the cleaned points
+inline void gesture_press(const lv_point_t &p) {
+  gs = Gesture{};
+  gs.down = true;
+  gs.start = p;
+}
+inline void gesture_move(lv_indev_t *indev, const lv_point_t &p) {
+  if (!gs.down) return;
+  int dx = p.x - gs.start.x, dy = p.y - gs.start.y;
+  if (dx * dx + dy * dy > TAP_SLOP * TAP_SLOP) gs.moved = true;
+  if (current_page == P_SAVER) return;
+  if (!gs.dragging && std::abs(dx) >= DRAG_START && 2 * std::abs(dx) >= 3 * std::abs(dy)) {
+    gs.dragging = true;
+    lv_indev_wait_release(indev);  // the button under the finger lets go and gets no click
+  }
+  if (gs.dragging) {
+    gs.dx = dx;
+    show_drag(dx);
+  }
+}
+inline void gesture_release() {
+  if (!gs.down) return;
+  gs.down = false;
+  if (!gs.dragging) return;
+  show_drag(0);
+  if (std::abs(gs.dx) >= swipe_px()) lv_async_call(deferred_swipe, (void *) (intptr_t) (gs.dx < 0 ? +1 : -1));
+}
+
+// ---- layer 1: the read callback wrapper
+inline void touch_read(lv_indev_t *indev, lv_indev_data_t *data) {
+  if (touch_raw_read != nullptr) touch_raw_read(indev, data);
+  if (tf.relift) {  // second half of "missed lift": press at the new place
+    tf.relift = false;
+    tf.down = true;
+    tf.held = false;
+    tf.last = tf.pending;
+    gesture_press(tf.last);
+    data->state = LV_INDEV_STATE_PRESSED;
+    data->point = tf.last;
     return;
   }
-  if (code == LV_EVENT_RELEASED) {
-    touch_down = false;
-    int d = swipe_dir(p);  // a quick flick can end before the timer saw it
-    if (d != 0 && !touch_swiped && current_page != P_SAVER) {
-      touch_swiped = true;
-      lv_async_call(deferred_swipe, (void *) (intptr_t) d);
+  if (data->state == LV_INDEV_STATE_PRESSED) {
+    tf.up_reads = 0;
+    lv_point_t p = data->point;
+    if (!tf.down) {  // a new touch
+      tf.down = true;
+      tf.held = false;
+      tf.last = p;
+      gesture_press(p);
+      return;
     }
+    if (tf.held) {
+      tf.held = false;
+      if (dist2(p, tf.last) <= SETTLE_PX * SETTLE_PX) {
+        // back where it was: the far reading was a glitch
+      } else if (dist2(p, tf.pending) <= SETTLE_PX * SETTLE_PX) {
+        // it stays at the new place: the panel missed a lift. End this touch here.
+        tf.pending = p;
+        tf.relift = true;
+        tf.down = false;
+        gesture_release();
+        data->state = LV_INDEV_STATE_RELEASED;
+        data->point = tf.last;
+        return;
+      } else {
+        tf.last = p;  // still moving fast: a real drag
+      }
+    } else if (dist2(p, tf.last) > JUMP_PX * JUMP_PX) {
+      tf.held = true;  // wait one reading to see what this is
+      tf.pending = p;
+    } else {
+      tf.last = p;
+    }
+    data->point = tf.last;
+    gesture_move(indev, tf.last);
     return;
   }
+  // released
+  if (!tf.down) return;
+  if (++tf.up_reads < 2) {  // one empty reading: maybe a bounce, keep pressing
+    data->state = LV_INDEV_STATE_PRESSED;
+    data->point = tf.last;
+    return;
+  }
+  tf.down = false;
+  tf.held = false;
+  data->point = tf.last;
+  gesture_release();
+}
+
+inline void on_touch(lv_event_t *e) {
   // LV_EVENT_SHORT_CLICKED / LV_EVENT_CLICKED: drop it if the finger moved
-  if ((touch_moved || touch_swiped) && current_page != P_SAVER) lv_indev_stop_processing(indev);
+  lv_indev_t *indev = (lv_indev_t *) lv_event_get_target(e);
+  if ((gs.moved || gs.dragging) && current_page != P_SAVER) lv_indev_stop_processing(indev);
 }
 
 inline void install_touch_filter() {
   for (lv_indev_t *i = lv_indev_get_next(nullptr); i != nullptr; i = lv_indev_get_next(i)) {
     if (lv_indev_get_type(i) != LV_INDEV_TYPE_POINTER) continue;
     touch_indev = i;
-    lv_indev_add_event_cb(i, on_touch, LV_EVENT_PRESSED, nullptr);
-    lv_indev_add_event_cb(i, on_touch, LV_EVENT_RELEASED, nullptr);
+    touch_raw_read = lv_indev_get_read_cb(i);
+    lv_indev_set_read_cb(i, touch_read);
     lv_indev_add_event_cb(i, on_touch, LV_EVENT_SHORT_CLICKED, nullptr);
     lv_indev_add_event_cb(i, on_touch, LV_EVENT_CLICKED, nullptr);
+    break;  // one touchscreen
   }
-  lv_timer_create(touch_timer, 15, nullptr);
+}
+
+// ---- "working on it": a small spinner on a control until Home Assistant answers
+struct Busy {
+  lv_obj_t *obj = nullptr;
+  lv_obj_t *spinner = nullptr;
+  std::string entity;
+  std::function<bool()> settled;  // extra check before an update counts as the answer
+  uint32_t until = 0;
+};
+inline std::vector<Busy> busy_list;
+
+inline void busy_end(size_t k) {
+  if (busy_list[k].spinner != nullptr) lv_obj_delete(busy_list[k].spinner);
+  busy_list.erase(busy_list.begin() + k);
+}
+
+inline void set_busy(lv_obj_t *obj, const std::string &entity, std::function<bool()> settled = nullptr) {
+  if (obj == nullptr || entity.empty()) return;
+  uint32_t until = millis() + OPT_MS;
+  if (until == 0) until = 1;
+  for (auto &b : busy_list)
+    if (b.obj == obj) {  // tapped again: keep the spinner, wait for the new answer
+      b.entity = entity;
+      b.settled = settled;
+      b.until = until;
+      return;
+    }
+  lv_obj_t *sp = lv_spinner_create(obj);
+  lv_obj_remove_flag(sp, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(sp, LV_OBJ_FLAG_IGNORE_LAYOUT);
+  int small = std::min(lv_obj_get_width(obj), lv_obj_get_height(obj));
+  int sz = small >= 70 ? 22 : 16;
+  lv_obj_set_size(sp, sz, sz);
+  lv_spinner_set_anim_params(sp, 900, 90);
+  // a white arc on a dark round backing: readable on lit (amber) and dark tiles alike
+  lv_obj_set_style_bg_color(sp, lv_color_hex(0x000000), LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(sp, LV_OPA_40, LV_PART_MAIN);
+  lv_obj_set_style_radius(sp, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+  lv_obj_set_style_arc_opa(sp, LV_OPA_TRANSP, LV_PART_MAIN);
+  lv_obj_set_style_arc_width(sp, 3, LV_PART_INDICATOR);
+  lv_obj_set_style_arc_color(sp, lv_color_hex(0xFFFFFF), LV_PART_INDICATOR);
+  lv_obj_set_style_arc_rounded(sp, true, LV_PART_INDICATOR);
+  lv_obj_align(sp, LV_ALIGN_TOP_RIGHT, small >= 70 ? -6 : -3, small >= 70 ? 6 : 3);
+  busy_list.push_back(Busy{obj, sp, entity, settled, until});
+}
+
+// Home Assistant sent something for this entity: that is its answer.
+inline void busy_seen(const std::string &entity) {
+  for (size_t k = busy_list.size(); k-- > 0;)
+    if (busy_list[k].entity == entity && (!busy_list[k].settled || busy_list[k].settled())) busy_end(k);
+}
+
+// Called every second: stop spinners Home Assistant never answered.
+inline void busy_tick(uint32_t now) {
+  for (size_t k = busy_list.size(); k-- > 0;)
+    if ((int32_t) (now - busy_list[k].until) >= 0 || (busy_list[k].settled && busy_list[k].settled())) busy_end(k);
 }
 
 // ------------------------------------------------------------------ rendering
@@ -1964,6 +2131,7 @@ inline void bed_apply_color(Bed &b, uint32_t rgb, int pct) {
 inline void on_event(lv_event_t *e) {
   Tag *t = static_cast<Tag *>(lv_event_get_user_data(e));
   if (t == nullptr) return;
+  lv_obj_t *target = (lv_obj_t *) lv_event_get_current_target(e);
   switch (t->kind) {
     case K_TILE: {
       Tile &tile = tiles[t->a][t->b];
@@ -1976,6 +2144,10 @@ inline void on_event(lv_event_t *e) {
         call_entity(toggle_action(tile.entity), tile.entity);
       // things that stay on/off: show the new state now (scenes, scripts, buttons don't)
       static const char *const TOGGLES[] = {"light", "switch", "fan", "input_boolean", "climate", "siren", "humidifier"};
+      Opt *opt = nullptr;
+      for (auto *tg : TOGGLES)
+        if (d == tg && is_valid_state(tile.state)) opt = &tile.opt;
+      set_busy(target, tile.entity, opt ? std::function<bool()>([opt]() { return opt->until == 0; }) : nullptr);
       for (auto *tg : TOGGLES)
         if (d == tg && is_valid_state(tile.state)) {
           opt_set(tile.state, tile.opt, on ? "off" : "on", now_ms());
@@ -1988,6 +2160,7 @@ inline void on_event(lv_event_t *e) {
       Climate &c = clim[t->a];
       bool on = is_valid_state(c.hvac) && c.hvac != "off";
       call_entity(on ? "climate.turn_off" : "climate.turn_on", c.entity);
+      set_busy(target, c.entity, [&c]() { return c.hvac_opt.until == 0; });
       if (is_valid_state(c.hvac)) {
         opt_set(c.hvac, c.hvac_opt, on ? "off" : c.last_mode, now_ms());
         render_climate(t->a);
@@ -1999,6 +2172,7 @@ inline void on_event(lv_event_t *e) {
       c.hvac = HVAC_MODES[t->b];
       render_climate(t->a);
       if (hooks.set_hvac_mode) hooks.set_hvac_mode(c.entity, HVAC_MODES[t->b]);
+      set_busy(target, c.entity);
       break;
     }
     case K_CLIM_FAN: {
@@ -2006,6 +2180,7 @@ inline void on_event(lv_event_t *e) {
       c.fan = FAN_MODES[t->b];
       render_climate(t->a);
       if (hooks.set_fan_mode) hooks.set_fan_mode(c.entity, FAN_MODES[t->b]);
+      set_busy(target, c.entity);
       break;
     }
     case K_CLIM_STEP: {
@@ -2015,12 +2190,14 @@ inline void on_event(lv_event_t *e) {
       c.pending_until = now_ms() + 3000;
       render_climate(t->a);
       if (hooks.set_temperature) hooks.set_temperature(c.entity, c.target);
+      set_busy(target, c.entity);
       break;
     }
     case K_BED_SWATCH: {
       Bed &b = bed[t->a];
       int pct = (b.on && !std::isnan(b.brightness)) ? (int) lroundf(b.brightness * 100 / 255.0f) : 60;
       bed_apply_color(b, b.colors[t->b], pct < 1 ? 1 : pct);
+      set_busy(target, b.entity);
       render_bed(t->a);
       break;
     }
@@ -2035,11 +2212,13 @@ inline void on_event(lv_event_t *e) {
       b.pending_until = now_ms() + 2500;
       render_bed(t->a);
       if (hooks.light_brightness) hooks.light_brightness(b.entity, pct);
+      set_busy(target, b.entity);
       break;
     }
     case K_BED_POWER: {
       Bed &b = bed[t->a];
       call_entity(b.on ? "light.turn_off" : "light.turn_on", b.entity);
+      set_busy(target, b.entity, [&b]() { return b.on_opt.until == 0; });
       if (b.on_opt.until == 0) b.on_s = b.on ? "on" : "off";
       opt_set(b.on_s, b.on_opt, b.on ? "off" : "on", now_ms());
       b.on = b.on_s == "on";
@@ -2049,6 +2228,7 @@ inline void on_event(lv_event_t *e) {
     case K_BED_PRESET: {
       Bed &b = bed[t->a];
       bed_apply_color(b, b.presets_rgb[t->b], b.presets_pct[t->b]);
+      set_busy(target, b.entity);
       render_bed(t->a);
       break;
     }
@@ -2062,6 +2242,10 @@ inline void on_event(lv_event_t *e) {
     case K_CAM_BUTTON: {
       CamBtn &cb = cam_btns[t->b];
       call_entity(toggle_action(cb.entity), cb.entity);
+      if (is_valid_state(cb.state))
+        set_busy(target, cb.entity, [&cb]() { return cb.opt.until == 0; });
+      else
+        set_busy(target, cb.entity);
       if (is_valid_state(cb.state)) {
         opt_set(cb.state, cb.opt, is_on_state(cb.state) ? "off" : "on", now_ms());
         render_camera();
@@ -2085,6 +2269,7 @@ inline void on_event(lv_event_t *e) {
       const std::string &st = sec_shown();
       std::string next = sec_is_home(st) || !is_valid_state(st) ? sec.arm_option : sec.home_option;
       hooks.select_option(sec.entity, next);
+      set_busy(target, sec.entity, []() { return sec.pending.empty(); });
       sec.pending = next;  // show it now; HA confirms in a moment
       sec.pending_until = now_ms() + OPT_MS;
       render_security();
@@ -2638,7 +2823,10 @@ inline void subscribe(const std::string &entity, const char *attribute, std::fun
   if (entity.empty()) return;
   optional<std::string> attr;
   if (attribute != nullptr) attr = std::string(attribute);
-  std::function<void(const std::string &)> cb = std::move(f);
+  std::function<void(const std::string &)> cb = [entity, f = std::move(f)](const std::string &s) {
+    f(s);
+    busy_seen(entity);  // Home Assistant answered: stop the spinner on the tapped control
+  };
   api::global_api_server->subscribe_home_assistant_state(entity, attr, std::move(cb));
 }
 
@@ -2856,6 +3044,7 @@ inline std::string camera_url() {
 // Called every second from the YAML.
 inline void tick() {
   uint32_t now = now_ms();
+  busy_tick(now);
   for (int g = 0; g < TILE_GROUPS; g++)
     for (int i = 0; i < TILE_COUNT[g]; i++)
       if (opt_expire(tiles[g][i].state, tiles[g][i].opt, now)) {
@@ -2939,6 +3128,7 @@ inline bool apply_config(const std::string &text) {
   saver_after_s = root["screensaver_after"] | 300;
   greeting_name = str(root["greeting_name"]);
   page_anim_ms = str(root["page_animation"], "none") == "slide" ? 150 : 0;
+  swipe_pct = std::min(95, std::max(20, (int) (root["swipe_distance"] | 70)));
   brightness_day = (root["brightness"] | 100) / 100.0f;
   brightness_saver = (root["screensaver_brightness"] | 30) / 100.0f;
   // between sunset and sunrise; defaults to the day value

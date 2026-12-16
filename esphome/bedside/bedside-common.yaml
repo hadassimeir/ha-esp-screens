@@ -112,6 +112,9 @@ touchscreen:
     display: main_display
     i2c_id: touch_bus
     interrupt_pin: 3
+    # The panel does not always signal when the finger lifts. Without this the touch stays
+    # "down" until the next tap, which then looks like a drag (no click, or a page turn).
+    touch_timeout: 80ms
 
 # ---------- Fonts ----------
 font:
@@ -1177,6 +1180,7 @@ lvgl:
                   text: ""
               - button:
               - bar:
+              - spinner:
               - image:
                   src: cam_img
   on_boot:
