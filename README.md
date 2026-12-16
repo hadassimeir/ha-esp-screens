@@ -14,8 +14,10 @@ edit its JSON file. **No recompile and no reflash.**
   forecast, weather station, energy (solar, battery, grid), camera, security, plus an automatic
   screensaver.
 - **Repeat pages**: two AC pages, two light grids or two bed lights on the same screen.
-- **Swipe** left and right between pages; tap tiles to toggle. Taps show the new state straight
-  away, without waiting for Home Assistant to confirm.
+- **Swipe** left and right between pages; tap tiles to toggle. Only a long, deliberate drag
+  (70% of the screen by default) turns the page, and an arrow on the screen edge shows how far
+  you are. Taps show the new state straight away, with three pulsing dots on the control until
+  Home Assistant confirms.
 - **About 700 Material Design icons** ("Home Automation" set), by name (`"mdi:ceiling-fan"`), or
   the icon the entity already has in Home Assistant.
 - **Screensaver** with a big clock, date, weather and a greeting ("Good morning, Alex").
@@ -139,8 +141,10 @@ with [`config/example.json`](config/example.json). They are in
   `bedside.h` uses. Keep it if you change things.
 - The page order in `bedside-common.yaml` must match the `Page` enum in `bedside.h`.
 - The JSON must stay under about 7.9 KB, because that is what the flash cache holds.
-- Swipes are detected by the firmware itself, not by LVGL's gesture detector, so a swipe
-  never counts as a tap.
+- Touches are handled by the firmware itself, not by LVGL's gesture detector: it drops one-off
+  wild readings from the touch panel, treats a missed finger-lift as a new tap instead of a
+  drag, and never lets a page swipe count as a tap. `touch_timeout: 80ms` on the touchscreen
+  is part of this: the panel does not always report the lift on its own.
 
 ## License
 
