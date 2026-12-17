@@ -30,6 +30,7 @@ static const uint32_t C_BG = 0x0F1216;
 static const uint32_t C_TILE = 0x1A1F26;
 static const uint32_t C_TILE2 = 0x242B34;
 static const uint32_t C_PANEL = 0x151A20;
+static const uint32_t C_LINE = 0x2A323D;  // thin outlines
 static const uint32_t C_TEXT = 0xEEF1F4;
 static const uint32_t C_MUTED = 0x9AA4B1;
 static const uint32_t C_DIM = 0x3A424D;
@@ -81,6 +82,7 @@ struct Hooks {
   std::function<void(float)> set_backlight;  // 0..1
   std::function<void(int)> set_rotation;
   std::function<void(const std::string &, const std::string &)> select_option;  // entity, option
+  std::function<void(const std::string &, double, double)> fetch_radar;          // base map url, lat, lon
 };
 inline Hooks hooks;
 
@@ -1074,6 +1076,8 @@ enum Kind {
   K_SEC_TOGGLE,
   K_ALERT_CLOSE,
   K_WAKE,
+  K_RADAR_OPEN,
+  K_RADAR_CLOSE,
 };
 struct Tag {
   Kind kind;
@@ -1171,6 +1175,19 @@ struct Weather {
 };
 inline Weather wx;
 
+// Rain radar panel over the Weather page (weather page JSON "radar"). The picture comes from
+// bedside/radarfeed.h: RainViewer's latest radar laid over a base map JPEG from Home Assistant.
+struct Radar {
+  bool used = false;
+  double lat = 0, lon = 0;
+  std::string map;           // base map path on Home Assistant (/local/...) or a full URL
+  uint32_t refresh_ms = 300000;  // fetch again while the panel stays open
+  uint32_t last_fetch = 0;
+  uint32_t shown_at = 0;     // when the picture on screen arrived (0: none yet)
+};
+inline Radar radar;
+inline bool radar_shown = false;
+
 struct CalEvent {
   std::string date, start, end, title;
   bool all_day = false;
@@ -1259,6 +1276,7 @@ inline bool alert_shown = false;  // the red alarm screen is up
 static const char *const G_SHIELD_CHECK = "\U000F0565";
 static const char *const G_WATER_ALERT = "\U000F1502";
 static const char *const G_CLOSE = "\U000F0156";
+static const char *const G_RADAR = "\U000F0437";
 
 // Room temperature and humidity sensors (JSON "room_temperature" / "room_humidity"),
 // shown next to the weather on the screensaver.
@@ -1327,6 +1345,10 @@ struct WxUI {
   lv_obj_t *place, *icon, *temp, *cond, *stat[4], *f_day[5], *f_icon[5], *f_rain[5], *f_lo[5], *f_hi[5];
 };
 inline WxUI wx_ui;
+struct RadarUI {
+  lv_obj_t *btn, *root, *time, *img, *msg, *marker;
+};
+inline RadarUI radar_ui;
 struct EnergyUI {
   lv_obj_t *val[4], *sub[4], *bar[3], *bar_val[3], *yday;
 };
@@ -1369,7 +1391,7 @@ inline void render_dots() {
   int pos = -1;
   for (int i = 0; i < n; i++)
     if (order[i] == current_page) pos = i;
-  show(dots_row, pos >= 0 && n > 1 && current_page != P_SAVER);
+  show(dots_row, pos >= 0 && n > 1 && current_page != P_SAVER && !radar_shown);
   for (int i = 0; i < P_COUNT; i++) {
     show(dots[i], i < n);
     if (i >= n) continue;
@@ -1379,8 +1401,10 @@ inline void render_dots() {
 }
 
 inline void render_camera();
+inline void radar_close();
 inline void go(int page, int dir = 0) {
   if (page < 0 || page >= P_COUNT) return;
+  if (radar_shown) radar_close();
   current_page = page;
   if (hooks.show_page) hooks.show_page(page, dir);
   render_dots();
@@ -1505,7 +1529,7 @@ inline void gesture_move(lv_indev_t *indev, const lv_point_t &p) {
   if (!gs.down) return;
   int dx = p.x - gs.start.x, dy = p.y - gs.start.y;
   if (dx * dx + dy * dy > TAP_SLOP * TAP_SLOP) gs.moved = true;
-  if (current_page == P_SAVER || alert_shown) return;
+  if (current_page == P_SAVER || alert_shown || radar_shown) return;
   if (!gs.dragging && std::abs(dx) >= DRAG_START && 2 * std::abs(dx) >= 3 * std::abs(dy)) {
     gs.dragging = true;
     lv_indev_wait_release(indev);  // the button under the finger lets go and gets no click
@@ -1820,6 +1844,7 @@ inline void render_weather() {
   set_text(wx_ui.stat[1], std::isnan(wx.wind) ? "--" : num(wx.wind, 0, "") + " " + wx.wind_unit + " " + compass(wx.bearing));
   set_text(wx_ui.stat[2], num(wx.uv, 1));
   set_text(wx_ui.stat[3], num(wx.pressure, 0));
+  show(radar_ui.btn, radar.used);
   for (int i = 0; i < 5; i++) {
     bool has = i < (int) wx.days.size();
     show(wx_ui.f_day[i], has);
@@ -2343,6 +2368,68 @@ inline void bed_apply_color(Bed &b, uint32_t rgb, int pct) {
   if (hooks.light_color) hooks.light_color(b.entity, b.r, b.g, b.b, pct);
 }
 
+// ------------------------------------------------------------------ rain radar panel
+inline std::string radar_map_url() {
+  if (radar.map.empty() || radar.map.rfind("http", 0) == 0) return radar.map;
+  return ha_url + radar.map;
+}
+
+inline void radar_fetch(uint32_t now) {
+  radar.last_fetch = now == 0 ? 1 : now;
+  if (hooks.fetch_radar) hooks.fetch_radar(radar_map_url(), radar.lat, radar.lon);
+}
+
+inline void radar_open() {
+  if (!radar.used || radar_ui.root == nullptr) return;
+  radar_shown = true;
+  uint32_t now = now_ms();
+  if (radar.shown_at == 0 || now - radar.shown_at >= radar.refresh_ms) {
+    if (radar.shown_at == 0) {  // nothing to show yet; an older picture stays up while it reloads
+      set_text(radar_ui.msg, "Loading radar...");
+      show(radar_ui.msg, true);
+    }
+    radar_fetch(now);
+  }
+  lv_obj_move_foreground(radar_ui.root);
+  show(radar_ui.root, true);
+  render_dots();
+}
+
+inline void radar_close() {
+  radar_shown = false;
+  show(radar_ui.root, false);
+  render_dots();
+}
+
+// A finished picture from radarfeed. when = the radar frame's time (unix seconds).
+inline void on_radar_image(const lv_image_dsc_t *dsc, uint32_t when) {
+  if (radar_ui.img == nullptr || dsc == nullptr) return;
+  lv_image_set_src(radar_ui.img, (const void *) nullptr);  // force LVGL to re-read the pixels
+  lv_image_set_src(radar_ui.img, (const void *) dsc);
+  lv_obj_invalidate(radar_ui.img);
+  show(radar_ui.img, true);
+  show(radar_ui.marker, true);
+  show(radar_ui.msg, false);
+  radar.shown_at = now_ms();
+  if (radar.shown_at == 0) radar.shown_at = 1;
+  std::string t;
+  if (when != 0) {
+    time_t tt = (time_t) when;
+    struct tm lt;
+    localtime_r(&tt, &lt);
+    char b[8];
+    strftime(b, sizeof(b), "%H:%M", &lt);
+    t = b;
+  }
+  set_text(radar_ui.time, t);
+}
+
+inline void on_radar_error() {
+  if (!radar_shown || radar.shown_at != 0) return;  // keep showing the last good picture
+  set_text(radar_ui.msg, "Radar not available");
+  show(radar_ui.msg, true);
+}
+
 inline void on_event(lv_event_t *e) {
   Tag *t = static_cast<Tag *>(lv_event_get_user_data(e));
   if (t == nullptr) return;
@@ -2502,6 +2589,12 @@ inline void on_event(lv_event_t *e) {
     case K_WAKE:
       if (hooks.set_backlight) hooks.set_backlight(brightness_day);
       go(P_HOME);
+      break;
+    case K_RADAR_OPEN:
+      radar_open();
+      break;
+    case K_RADAR_CLOSE:
+      radar_close();
       break;
   }
 }
@@ -2739,6 +2832,15 @@ inline void build_weather() {
   wx_ui.icon = label(s, fonts.icon44, C_SKY, 18, 58, 0, weather_icon(""));
   wx_ui.temp = label(s, fonts.f48, C_TEXT, 76, 50, 120, "--");
   wx_ui.cond = label(s, fonts.f14, C_MUTED, 78, 104, 110, "");
+  // "Rain radar" button, shown when the JSON has a radar block
+  lv_obj_t *rb = radar_ui.btn = button(s, 18, 130, 180, 38, C_TILE, 10);
+  lv_obj_set_style_border_width(rb, 1, 0);
+  lv_obj_set_style_border_color(rb, lv_color_hex(C_LINE), 0);
+  label(rb, fonts.icon18, C_SKY, 11, 9, 0, G_RADAR);
+  label(rb, fonts.f14, C_TEXT, 38, 10, 0, "Rain radar");
+  label(rb, fonts.f14, C_MUTED, 156, 10, 0, LV_SYMBOL_RIGHT);
+  bind(rb, K_RADAR_OPEN);
+  show(rb, false);
   lv_obj_t *st = box(s, 18, 178, 180, 112, C_TILE, 12);
   static const char *const names[4] = {"Humidity", "Wind", "UV index", "Pressure"};
   for (int k = 0; k < 4; k++) {
@@ -2757,6 +2859,51 @@ inline void build_weather() {
     wx_ui.f_hi[k] = label(f, fonts.f14, C_TEXT, 206, y + 12, 32, "");
     lv_obj_set_style_text_align(wx_ui.f_hi[k], LV_TEXT_ALIGN_RIGHT, 0);
   }
+}
+
+// The radar panel: on top of the Weather page, over a dimmed copy of it. A tap outside the
+// panel or on X closes it; so does leaving the page (screensaver included).
+inline void build_radar() {
+  lv_obj_t *s = screens[P_WEATHER];
+  lv_obj_t *r = radar_ui.root = box(s, 0, 0, 480, 320, 0x000000, 0);
+  lv_obj_set_style_bg_opa(r, LV_OPA_70, 0);
+  bind(r, K_RADAR_CLOSE);
+  lv_obj_t *p = box(r, 12, 12, 456, 296, C_PANEL, 14);
+  lv_obj_set_clickable(p, true);  // taps on the panel itself do nothing (and don't close it)
+  label(p, fonts.icon24, C_SKY, 14, 14, 0, G_RADAR);
+  label(p, fonts.f16, C_TEXT, 46, 17, 0, "Rain radar");
+  radar_ui.time = label(p, fonts.f14, C_MUTED, 56 + text_width(fonts.f16, "Rain radar"), 19, 60, "");
+  lv_obj_t *x = button(p, 456 - 6 - 44, 6, 44, 44, C_TILE2, 22);
+  lv_obj_t *xi = label(x, fonts.icon24, C_TEXT, 0, 0, 0, G_CLOSE);
+  lv_obj_center(xi);
+  bind(x, K_RADAR_CLOSE);
+  // the map: radarfeed's 444 x 226 picture
+  lv_obj_t *m = box(p, 6, 56, 444, 226, 0x121820, 10);
+  lv_obj_set_style_clip_corner(m, true, 0);
+  radar_ui.img = lv_image_create(m);
+  lv_obj_set_pos(radar_ui.img, 0, 0);
+  lv_obj_set_size(radar_ui.img, 444, 226);
+  show(radar_ui.img, false);
+  // the radar is centred on the configured point: mark it
+  lv_obj_t *ring = radar_ui.marker = box(m, 222 - 8, 113 - 8, 16, 16, 0xFFFFFF, 8);
+  lv_obj_set_style_bg_opa(ring, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(ring, 2, 0);
+  lv_obj_set_style_border_color(ring, lv_color_hex(0xFFFFFF), 0);
+  lv_obj_set_style_border_opa(ring, LV_OPA_60, 0);
+  box(ring, 2, 2, 8, 8, 0xFFFFFF, 4);  // children sit inside the border: 12 x 12 left, dot centred
+  show(ring, false);  // shown with the first picture
+  // legend: light to heavy, RainViewer's "Universal Blue" colours
+  lv_obj_t *lg = box(m, 8, 226 - 8 - 22, 156, 22, C_BG, 6);
+  lv_obj_set_style_bg_opa(lg, LV_OPA_80, 0);
+  label(lg, fonts.f12, C_MUTED, 8, 4, 0, "Light");
+  static const uint32_t steps[5] = {0x88DDEE, 0x1BAEE2, 0x005588, 0xFFD200, 0xFF4400};
+  for (int k = 0; k < 5; k++) box(lg, 46 + k * 12, 8, 12, 6, steps[k], k == 0 || k == 4 ? 3 : 0);
+  label(lg, fonts.f12, C_MUTED, 112, 4, 0, "Heavy");
+  lv_obj_t *by = label(m, fonts.f12, C_MUTED, 444 - 8 - 90, 226 - 8 - 16, 90, "RainViewer");
+  lv_obj_set_style_text_align(by, LV_TEXT_ALIGN_RIGHT, 0);
+  radar_ui.msg = label(m, fonts.f14, C_TEXT, 0, 104, 444, "");
+  lv_obj_set_style_text_align(radar_ui.msg, LV_TEXT_ALIGN_CENTER, 0);
+  show(r, false);
 }
 
 inline void build_energy() {
@@ -3119,6 +3266,7 @@ inline void build_ui() {
   build_bed(1);
   build_calendar();
   build_weather();
+  build_radar();
   build_energy();
   build_station();
   build_camera();
@@ -3403,6 +3551,7 @@ inline void tick() {
     sec.pending_until = 0;
     render_security();
   }
+  if (radar_shown && now - radar.last_fetch >= radar.refresh_ms) radar_fetch(now);
   if (current_page == P_CAMERA && cam_playing && hooks.fetch_camera &&
       (cam_last_fetch == 0 || now - cam_last_fetch >= cam_refresh_ms)) {
     cam_last_fetch = now == 0 ? 1 : now;
@@ -3567,6 +3716,15 @@ inline bool apply_config(const std::string &text) {
       order.push_back(P_CALENDAR);
     } else if (type == "weather") {
       if (!p["entity"].isNull()) wx.entity = str(p["entity"]);
+      JsonObjectConst r = p["radar"];
+      if (!r.isNull()) {
+        radar.lat = r["latitude"] | NAN;
+        radar.lon = r["longitude"] | NAN;
+        radar.used = !std::isnan(radar.lat) && !std::isnan(radar.lon);
+        radar.map = str(r["map"]);
+        radar.refresh_ms = (uint32_t) std::max(1, (int) (r["refresh_minutes"] | 5)) * 60000u;
+        if (!radar.used) ESP_LOGE("bedside", "Weather page \"radar\" needs latitude and longitude");
+      }
       order.push_back(P_WEATHER);
     } else if (type == "energy") {
       energy.used = true;

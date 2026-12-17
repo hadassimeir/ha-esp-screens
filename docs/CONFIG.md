@@ -87,7 +87,7 @@ Page types (the order in `pages` is the swipe order; the screensaver is automati
 | `lights` | `name`, `tiles`: up to 8 `{entity, name, icon}` | 2 |
 | `bedlight` | `entity`, `name`, optional `colors` (8 × `{name, color:"#RRGGBB"}`), `presets` (2 × `{name, color, brightness}`) | 2 |
 | `calendar` | optional `entity` (overrides top level) | 1 |
-| `weather` | optional `entity` (overrides top level) | 1 |
+| `weather` | optional `entity` (overrides top level), optional `radar` (see Rain radar below) | 1 |
 | `energy` | `solar_power`, `home_power`, `battery_soc`, `battery_power`, `grid_power`, `used_today`, `solar_today`, `bought_today`, `used_yesterday`, `power_unit` ("W" or "kW"), `battery_charge_negative` | 1 |
 | `station` | Weather station, one entity per value: `temperature`, `feels_like`, `humidity`, `dew_point`, `wind_speed`, `wind_gust`, `wind_direction` (degrees), `wind_cardinal` (optional text like "WSW"; otherwise worked out from the degrees), `rain_today`, `rain_rate`, `pressure`, `uv_index`, `heat_index`, `battery`; optional `name`, `wind_unit` ("kn"), `pressure_unit` ("hPa"), `rain_unit` ("mm") | 1 |
 | `security` | No keys: uses the top-level `security` block. Alarm status with an Arm/Disarm button and the list of open doors and windows | 1 |
@@ -104,6 +104,39 @@ If you leave `icon` out, the tile uses the icon you set for that entity in Home 
 has none there, it gets one that matches the entity type. An unknown name shows a light bulb.
 
 The JSON must stay under about 7.9 KB.
+
+## Rain radar
+
+With a `radar` block on the weather page, the Weather page gets a **Rain radar** button. It
+opens a panel over the page with the latest rain radar from [RainViewer](https://www.rainviewer.com/api.html)
+(one still picture, no animation), the time of that picture, a light-to-heavy colour key and a
+white ring on the configured point. Close it with X, a tap outside the panel, or by leaving the
+page (the screensaver too). Swipes do nothing while it is open.
+
+```json
+{ "type": "weather", "radar": { "latitude": 51.5074, "longitude": -0.1278, "map": "/local/bedside/radar-map.png", "refresh_minutes": 5 } }
+```
+
+| Key | Meaning | Default |
+|---|---|---|
+| `latitude`, `longitude` | Centre of the map (required) | none |
+| `map` | Base map PNG: a path on Home Assistant (`/local/...`) or a full URL. Without it the rain shows on a plain dark background | none |
+| `refresh_minutes` | The picture reloads when the panel opens if it is older than this, and every this many minutes while it stays open | 5 |
+
+![Rain radar panel](screenshots/radar.png)
+
+- The screen downloads straight from the internet: `api.rainviewer.com` (which radar picture is
+  newest) and `tilecache.rainviewer.com` (the picture), over https without a certificate check.
+- RainViewer's free API gives zoom 7 at most and only its "Universal Blue" colours. The screen
+  asks for a 512 px picture, which has zoom 8 detail: about 270 x 140 km near the equator, less
+  further north.
+- **Base map**: [`tools/radar_map.py`](../tools/radar_map.py) draws a 512 x 512 dark land/sea map
+  centred on the same point, with place names. Make a new one whenever you change
+  `latitude`/`longitude`:
+  `pip install pillow numpy global-land-mask`, then
+  `python3 tools/radar_map.py --lat 51.5074 --lon -0.1278 --out radar-map.png --label "London,51.53,-0.10"`
+  (one `--label "Name,lat,lon"` per place; `--font Montserrat.ttf` to match the screen's font).
+  Land comes from a 1 km land mask, so small islands look a little blocky.
 
 ## Limits that need a code change
 
