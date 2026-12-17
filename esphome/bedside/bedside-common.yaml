@@ -9,6 +9,7 @@ esphome:
   includes:
     - bedside/bedside.h
     - bedside/camfeed.h
+    - bedside/radarfeed.h
 
 esp32:
   board: esp32-s3-devkitc-1
@@ -141,7 +142,8 @@ font:
       - "\U000F012C" # check
       - "\U000F0565" # shield-check (safety: all clear)
       - "\U000F1502" # water-alert (water leak)
-      - "\U000F0156" # close (dismiss the alarm screen)
+      - "\U000F0156" # close (dismiss the alarm screen, close the radar)
+      - "\U000F0437" # radar (weather page radar button)
       - "\U000F0B69" # camera-control
       - "\U000F0108" # camera-switch
       - "\U000F0D5D" # camera-outline
@@ -930,6 +932,13 @@ image:
     format: JPEG
     type: RGB565
     update_interval: never
+  # Same trick for the rain radar (bedside/radarfeed.h): makes ESPHome build the PNG decoder.
+  - platform: online_image
+    id: radar_png
+    url: http://127.0.0.1/none.png
+    format: PNG
+    type: RGB565
+    update_interval: never
 
 # ---------- Home Assistant calls made by the UI ----------
 script:
@@ -1098,6 +1107,10 @@ interval:
           auto *frame = camfeed::poll();
           if (frame != nullptr) bs::on_camera_image(frame);
           else if (camfeed::failed()) bs::on_camera_error();
+          uint32_t radar_time = 0;
+          auto *radar_frame = radarfeed::poll(radar_time);
+          if (radar_frame != nullptr) bs::on_radar_image(radar_frame, radar_time);
+          else if (radarfeed::failed()) bs::on_radar_error();
   - interval: 1s
     then:
       - lambda: |-
@@ -1222,6 +1235,7 @@ lvgl:
         hooks.light_brightness = [](const std::string &e, int p) { id(ha_light_brightness).execute(e, p); };
         hooks.fetch_camera = [](const std::string &url) { camfeed::request(url); };
         hooks.stop_camera = []() { camfeed::cancel(); };
+        hooks.fetch_radar = [](const std::string &map, double lat, double lon) { radarfeed::request(map, lat, lon); };
         hooks.fetch_forecast = []() { id(fetch_forecast).execute(); };
         hooks.fetch_calendar = []() { id(fetch_calendar).execute(); };
         hooks.set_backlight = [](float v) {

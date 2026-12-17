@@ -30,6 +30,8 @@ edit its JSON file. **No recompile and no reflash.**
 - **Security page**: alarm state with an Arm/Disarm button and the list of open doors and windows.
 - **Safety page and alarm screen**: smoke and water leak sensors. An alarm puts a red full-screen
   alert over any page, with what and where; an X dismisses it.
+- **Rain radar**: a button on the Weather page opens a panel with the latest rain radar from
+  RainViewer over a dark map of your area (one still picture, refreshed every few minutes).
 - **Camera page**: up to 2 cameras and 2 buttons (privacy, siren, scenes...). The feed starts
   only when you tap PLAY and downloads in the background, so the screen never freezes.
 - The layout is **cached in flash**, so a screen boots into its last layout even when Home Assistant
@@ -66,6 +68,8 @@ entity states                       ── API ───▶  live updates on the
 | [`esphome/bedside/bedside-common.yaml`](esphome/bedside/bedside-common.yaml) | `/config/esphome/bedside/` | Shared firmware: display, touch, fonts, Home Assistant calls. |
 | [`esphome/bedside/bedside.h`](esphome/bedside/bedside.h) | `/config/esphome/bedside/` | The UI engine: draws every page. |
 | [`esphome/bedside/camfeed.h`](esphome/bedside/camfeed.h) | `/config/esphome/bedside/` | Camera feed: downloads and decodes snapshots in the background. |
+| [`esphome/bedside/radarfeed.h`](esphome/bedside/radarfeed.h) | `/config/esphome/bedside/` | Rain radar: downloads the latest radar in the background and lays it over the base map. |
+| [`tools/radar_map.py`](tools/radar_map.py) | run it on a PC | Makes the radar's base map PNG for your location; copy it to `/config/www/bedside/radar-map.png`. |
 | [`config/example.json`](config/example.json) | `/config/www/bedside/bedside-1.json` | The layout of that screen. |
 
 ## Install
