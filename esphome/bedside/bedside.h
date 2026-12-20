@@ -90,6 +90,7 @@ struct Fonts {
   const lv_font_t *f12, *f14, *f16, *f20, *f28, *f40, *f48;  // Montserrat (LVGL built-in)
   const lv_font_t *clock60, *clock120;                 // big digits
   const lv_font_t *icon18, *icon24, *icon44;           // Material Design Icons
+  const lv_font_t *icon32 = nullptr;                   // screen list page icons only
 };
 inline Fonts fonts;
 
@@ -1078,6 +1079,7 @@ enum Kind {
   K_WAKE,
   K_RADAR_OPEN,
   K_RADAR_CLOSE,
+  K_LIST_GO,
 };
 struct Tag {
   Kind kind;
@@ -1184,6 +1186,8 @@ struct Radar {
   uint32_t refresh_ms = 300000;  // fetch again while the panel stays open
   uint32_t last_fetch = 0;
   uint32_t shown_at = 0;     // when the picture on screen arrived (0: none yet)
+  std::string time_text;     // that picture's radar time, "HH:MM"
+  bool error_shown = false;  // the last fetch failed and the panel says so
 };
 inline Radar radar;
 inline bool radar_shown = false;
@@ -1277,6 +1281,9 @@ static const char *const G_SHIELD_CHECK = "\U000F0565";
 static const char *const G_WATER_ALERT = "\U000F1502";
 static const char *const G_CLOSE = "\U000F0156";
 static const char *const G_RADAR = "\U000F0437";
+static const char *const G_VIEW_GRID = "\U000F0570";        // screen list
+static const char *const G_WEATHER = "\U000F0595";          // weather-partly-cloudy
+static const char *const G_WINDY = "\U000F059D";            // weather-windy
 
 // Room temperature and humidity sensors (JSON "room_temperature" / "room_humidity"),
 // shown next to the weather on the screensaver.
@@ -1304,6 +1311,12 @@ inline uint32_t cam_last_fetch = 0;
 inline bool cam_playing = false;  // the feed only loads after PLAY is tapped
 
 inline std::vector<int> order = {P_HOME};
+// Name and icon of each page in the screen list (swipe up). Set from the JSON: a page's
+// "name" (where it has one) and optional "icon", else the defaults per page type.
+inline std::string page_name[P_COUNT];
+inline std::string page_icon[P_COUNT];
+inline int64_t page_rgb[P_COUNT];  // JSON "color" of the page's icon, -1: the page type's colour
+inline bool list_shown = false;  // the screen list is up
 inline int saver_after_s = 300;
 inline int page_anim_ms = 0;  // JSON "page_animation": "none" (default, instant) or "slide"
 inline std::string greeting_name;  // JSON "greeting_name"; empty = no greeting
@@ -1391,7 +1404,7 @@ inline void render_dots() {
   int pos = -1;
   for (int i = 0; i < n; i++)
     if (order[i] == current_page) pos = i;
-  show(dots_row, pos >= 0 && n > 1 && current_page != P_SAVER && !radar_shown);
+  show(dots_row, pos >= 0 && n > 1 && current_page != P_SAVER && !radar_shown && !list_shown);
   for (int i = 0; i < P_COUNT; i++) {
     show(dots[i], i < n);
     if (i >= n) continue;
@@ -1402,9 +1415,12 @@ inline void render_dots() {
 
 inline void render_camera();
 inline void radar_close();
+inline void list_open();
+inline void list_close();
 inline void go(int page, int dir = 0) {
   if (page < 0 || page >= P_COUNT) return;
   if (radar_shown) radar_close();
+  if (list_shown) list_close();
   current_page = page;
   if (hooks.show_page) hooks.show_page(page, dir);
   render_dots();
@@ -1441,6 +1457,8 @@ inline void swipe(int dir) {  // dir +1: next page, -1: previous
 //    travel swipe_distance % of the screen width (JSON, default 70). While dragging, a tab
 //    with an arrow grows from the edge the next page comes from and turns blue once the
 //    drag is long enough; the page turns when the finger lifts. Dragging back cancels.
+//    Mostly up/down drags work the same way over swipe_distance % of the screen height:
+//    up opens the screen list, down goes to the Home page (and closes the list).
 // 3. Taps: a touch is a tap unless the finger moved more than TAP_SLOP px. As soon as a
 //    touch turns into a sideways drag, the button under the finger lets go.
 static const int TAP_SLOP = 28;    // px of wobble a tap may have
@@ -1466,8 +1484,10 @@ struct Gesture {
   bool down = false;
   bool moved = false;     // past TAP_SLOP: never a tap
   bool dragging = false;  // a page drag is under way
+  bool vertical = false;  // ... up/down (screen list / Home) instead of sideways
+  bool up = false;        // a vertical drag that started upwards
   lv_point_t start{0, 0};
-  int dx = 0;
+  int dx = 0;             // drag length along its axis
 };
 inline Gesture gs;
 
@@ -1485,9 +1505,16 @@ inline int screen_w() {
   int w = s != nullptr ? lv_obj_get_width(s) : 0;
   return w > 0 ? w : 480;
 }
+inline int screen_h() {
+  lv_obj_t *s = lv_screen_active();
+  int h = s != nullptr ? lv_obj_get_height(s) : 0;
+  return h > 0 ? h : 320;
+}
 inline int swipe_px() { return screen_w() * swipe_pct / 100; }
+inline int vswipe_px() { return screen_h() * swipe_pct / 100; }
 
-inline void show_drag(int dx) {
+// dx: drag length so far (negative = left/up), vertical: up/down drag
+inline void show_drag(int dx, bool vertical = false) {
   if (drag_tab == nullptr) {
     drag_tab = lv_obj_create(lv_layer_top());
     plain(drag_tab);
@@ -1502,22 +1529,42 @@ inline void show_drag(int dx) {
     show(drag_tab, false);
     return;
   }
-  int need = swipe_px();
+  int need = vertical ? vswipe_px() : swipe_px();
   int prog = std::min(100, std::abs(dx) * 100 / std::max(1, need));
   bool ready = prog >= 100;
   int w = 20 + 36 * prog / 100;  // 20..56 px, half of it off screen
-  lv_obj_set_size(drag_tab, w + 18, 76);
-  // finger moving left (dx < 0) brings in the next page from the right
-  lv_obj_align(drag_tab, dx < 0 ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, dx < 0 ? 18 : -18, 0);
+  if (vertical) {
+    // finger moving up (dx < 0) brings the screen list up from the bottom
+    lv_obj_set_size(drag_tab, 76, w + 18);
+    lv_obj_align(drag_tab, dx < 0 ? LV_ALIGN_BOTTOM_MID : LV_ALIGN_TOP_MID, 0, dx < 0 ? 18 : -18);
+  } else {
+    // finger moving left (dx < 0) brings in the next page from the right
+    lv_obj_set_size(drag_tab, w + 18, 76);
+    lv_obj_align(drag_tab, dx < 0 ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, dx < 0 ? 18 : -18, 0);
+  }
   lv_obj_set_style_bg_color(drag_tab, lv_color_hex(ready ? C_BLUE : C_TILE2), 0);
   lv_obj_set_style_text_color(drag_arrow, lv_color_hex(ready ? C_BLUE_TEXT : C_TEXT), 0);
   lv_obj_set_style_opa(drag_tab, (lv_opa_t) (110 + 145 * prog / 100), 0);
-  lv_label_set_text(drag_arrow, dx < 0 ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT);
-  lv_obj_align(drag_arrow, LV_ALIGN_CENTER, dx < 0 ? -9 : 9, 0);
+  if (vertical) {
+    // up: the list; down: Home
+    lv_obj_set_style_text_font(drag_arrow, fonts.icon24, 0);
+    lv_label_set_text(drag_arrow, dx < 0 ? G_VIEW_GRID : icon("home"));
+    lv_obj_align(drag_arrow, LV_ALIGN_CENTER, 0, dx < 0 ? -9 : 9);
+  } else {
+    lv_obj_set_style_text_font(drag_arrow, fonts.f20, 0);
+    lv_label_set_text(drag_arrow, dx < 0 ? LV_SYMBOL_LEFT : LV_SYMBOL_RIGHT);
+    lv_obj_align(drag_arrow, LV_ALIGN_CENTER, dx < 0 ? -9 : 9, 0);
+  }
   show(drag_tab, true);
 }
 
 inline void deferred_swipe(void *dir) { swipe((int) (intptr_t) dir); }
+inline void deferred_vswipe(void *up) {
+  if (up != nullptr)
+    list_open();
+  else
+    go(P_HOME);  // also closes the list
+}
 
 // ---- layer 2/3: what a touch means, fed with the cleaned points
 inline void gesture_press(const lv_point_t &p) {
@@ -1530,13 +1577,24 @@ inline void gesture_move(lv_indev_t *indev, const lv_point_t &p) {
   int dx = p.x - gs.start.x, dy = p.y - gs.start.y;
   if (dx * dx + dy * dy > TAP_SLOP * TAP_SLOP) gs.moved = true;
   if (current_page == P_SAVER || alert_shown || radar_shown) return;
-  if (!gs.dragging && std::abs(dx) >= DRAG_START && 2 * std::abs(dx) >= 3 * std::abs(dy)) {
+  if (!gs.dragging && !list_shown && std::abs(dx) >= DRAG_START && 2 * std::abs(dx) >= 3 * std::abs(dy)) {
     gs.dragging = true;
     lv_indev_wait_release(indev);  // the button under the finger lets go and gets no click
   }
+  // up opens the list (unless it is up already); down goes Home (unless there already)
+  if (!gs.dragging && std::abs(dy) >= DRAG_START && 2 * std::abs(dy) >= 3 * std::abs(dx) &&
+      (dy < 0 ? !list_shown : (list_shown || current_page != P_HOME))) {
+    gs.dragging = true;
+    gs.vertical = true;
+    gs.up = dy < 0;
+    lv_indev_wait_release(indev);
+  }
   if (gs.dragging) {
-    gs.dx = dx;
-    show_drag(dx);
+    int d = dx;
+    // a vertical drag has one direction: dragging back past the start cancels it
+    if (gs.vertical) d = gs.up ? std::min(dy, 0) : std::max(dy, 0);
+    gs.dx = d;
+    show_drag(d, gs.vertical);
   }
 }
 inline void gesture_release() {
@@ -1544,6 +1602,11 @@ inline void gesture_release() {
   gs.down = false;
   if (!gs.dragging) return;
   show_drag(0);
+  if (gs.vertical) {
+    bool ok = gs.dx < 0 ? !list_shown : (list_shown || current_page != P_HOME);
+    if (ok && std::abs(gs.dx) >= vswipe_px()) lv_async_call(deferred_vswipe, gs.dx < 0 ? (void *) 1 : nullptr);
+    return;
+  }
   if (std::abs(gs.dx) >= swipe_px()) lv_async_call(deferred_swipe, (void *) (intptr_t) (gs.dx < 0 ? +1 : -1));
 }
 
@@ -2376,6 +2439,7 @@ inline std::string radar_map_url() {
 
 inline void radar_fetch(uint32_t now) {
   radar.last_fetch = now == 0 ? 1 : now;
+  radar.error_shown = false;
   if (hooks.fetch_radar) hooks.fetch_radar(radar_map_url(), radar.lat, radar.lon);
 }
 
@@ -2421,11 +2485,23 @@ inline void on_radar_image(const lv_image_dsc_t *dsc, uint32_t when) {
     strftime(b, sizeof(b), "%H:%M", &lt);
     t = b;
   }
+  radar.time_text = t;
+  radar.error_shown = false;
+  lv_obj_set_style_text_color(radar_ui.time, lv_color_hex(C_MUTED), 0);
   set_text(radar_ui.time, t);
 }
 
+// The last fetch failed (radarfeed keeps saying so until the next one starts).
 inline void on_radar_error() {
-  if (!radar_shown || radar.shown_at != 0) return;  // keep showing the last good picture
+  if (!radar_shown || radar.error_shown) return;
+  radar.error_shown = true;
+  // try again in a minute rather than after the full refresh time
+  if (radar.refresh_ms > 60000) radar.last_fetch = now_ms() - (radar.refresh_ms - 60000);
+  if (radar.shown_at != 0) {  // keep showing the last good picture, but say it is old
+    lv_obj_set_style_text_color(radar_ui.time, lv_color_hex(C_AMBER), 0);
+    set_text(radar_ui.time, radar.time_text.empty() ? "not updated" : radar.time_text + ", not updated");
+    return;
+  }
   set_text(radar_ui.msg, "Radar not available");
   show(radar_ui.msg, true);
 }
@@ -2589,6 +2665,9 @@ inline void on_event(lv_event_t *e) {
     case K_WAKE:
       if (hooks.set_backlight) hooks.set_backlight(brightness_day);
       go(P_HOME);
+      break;
+    case K_LIST_GO:
+      if (t->a >= 0 && t->a < (int) order.size()) go(order[t->a]);
       break;
     case K_RADAR_OPEN:
       radar_open();
@@ -2872,7 +2951,7 @@ inline void build_radar() {
   lv_obj_set_clickable(p, true);  // taps on the panel itself do nothing (and don't close it)
   label(p, fonts.icon24, C_SKY, 14, 14, 0, G_RADAR);
   label(p, fonts.f16, C_TEXT, 46, 17, 0, "Rain radar");
-  radar_ui.time = label(p, fonts.f14, C_MUTED, 56 + text_width(fonts.f16, "Rain radar"), 19, 60, "");
+  radar_ui.time = label(p, fonts.f14, C_MUTED, 56 + text_width(fonts.f16, "Rain radar"), 19, 190, "");
   lv_obj_t *x = button(p, 456 - 6 - 44, 6, 44, 44, C_TILE2, 22);
   lv_obj_t *xi = label(x, fonts.icon24, C_TEXT, 0, 0, 0, G_CLOSE);
   lv_obj_center(xi);
@@ -3246,6 +3325,183 @@ inline void build_dots() {
   }
 }
 
+// ------------------------------------------------------------------ screen list
+// Swipe up on any page: a grid of all pages (JSON order), each a rounded square with the
+// page's icon tinted in its colour and its name below. The page on screen has a solid
+// square and a white name. A tap opens that page; swiping down goes Home.
+struct ListUI {
+  lv_obj_t *root = nullptr;
+  lv_obj_t *cell[P_COUNT] = {}, *sq[P_COUNT] = {}, *icon[P_COUNT] = {}, *name[P_COUNT] = {};
+};
+inline ListUI list_ui;
+
+inline const char *page_default_name(int pg) {
+  switch (pg) {
+    case P_HOME: return "Home";
+    case P_CLIMATE1: case P_CLIMATE2: return "AC";
+    case P_LIGHTS1: case P_LIGHTS2: return "Lights";
+    case P_BED1: case P_BED2: return "Bed lights";
+    case P_CALENDAR: return "Calendar";
+    case P_WEATHER: return "Weather";
+    case P_STATION: return "Station";
+    case P_ENERGY: return "Energy";
+    case P_CAMERA: return "Camera";
+    case P_SECURITY: return "Security";
+    case P_SAFETY: return "Safety";
+    default: return "";
+  }
+}
+inline const char *page_default_icon(int pg) {
+  switch (pg) {
+    case P_HOME: return icon("home");
+    case P_CLIMATE1: case P_CLIMATE2: return icon("air-conditioner");
+    case P_LIGHTS1: case P_LIGHTS2: return icon("lightbulb-group");
+    case P_BED1: case P_BED2: return icon("bed");
+    case P_CALENDAR: return icon("calendar");
+    case P_WEATHER: return G_WEATHER;
+    case P_STATION: return G_WINDY;
+    case P_ENERGY: return icon("solar-power");
+    case P_CAMERA: return icon("cctv");
+    case P_SECURITY: return icon("shield-home");
+    case P_SAFETY: return icon("smoke-detector");
+    default: return ICON_DEFAULT;
+  }
+}
+static const uint32_t C_VIOLET = 0xC9B6FF;
+inline uint32_t page_color(int pg) {
+  if (pg >= 0 && pg < P_COUNT && page_rgb[pg] >= 0) return (uint32_t) page_rgb[pg];
+  switch (pg) {
+    case P_CLIMATE1: case P_CLIMATE2: return C_BLUE;
+    case P_LIGHTS1: case P_LIGHTS2: case P_BED1: case P_BED2: return C_AMBER;
+    case P_CALENDAR: case P_WEATHER: case P_STATION: return C_SKY;
+    case P_ENERGY: case P_SAFETY: return C_GREEN;
+    case P_CAMERA: return C_VIOLET;
+    case P_SECURITY: return C_RED;
+    default: return C_TEXT;
+  }
+}
+
+// First code point of a UTF-8 string.
+inline uint32_t utf8_first(const char *s) {
+  const uint8_t *u = (const uint8_t *) s;
+  if (u[0] < 0x80) return u[0];
+  if ((u[0] & 0xE0) == 0xC0) return ((u[0] & 0x1F) << 6) | (u[1] & 0x3F);
+  if ((u[0] & 0xF0) == 0xE0) return ((u[0] & 0x0F) << 12) | ((u[1] & 0x3F) << 6) | (u[2] & 0x3F);
+  return ((u[0] & 0x07) << 18) | ((u[1] & 0x3F) << 12) | ((u[2] & 0x3F) << 6) | (u[3] & 0x3F);
+}
+// The 32 px icon font only has the default page icons; others are drawn at 24 px.
+inline const lv_font_t *list_icon_font(const std::string &glyph) {
+  lv_font_glyph_dsc_t d;
+  if (fonts.icon32 != nullptr && lv_font_get_glyph_dsc(fonts.icon32, &d, utf8_first(glyph.c_str()), 0) &&
+      d.box_w > 0)
+    return fonts.icon32;
+  return fonts.icon24;
+}
+
+static const int LIST_SQ = 56;  // icon square, px
+
+inline void build_list() {
+  lv_obj_t *r = lv_obj_create(lv_layer_top());
+  plain(r);
+  lv_obj_set_size(r, LV_PCT(100), LV_PCT(100));
+  lv_obj_set_style_bg_color(r, lv_color_hex(C_BG), 0);
+  lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
+  lv_obj_set_style_radius(r, 0, 0);
+  list_ui.root = r;
+  // grab handle: hints that the sheet swipes down
+  lv_obj_t *hd = box(r, 0, 6, 36, 4, C_DIM, 2);
+  lv_obj_align(hd, LV_ALIGN_TOP_MID, 0, 6);
+  label(r, fonts.f20, C_TEXT, 16, 15, 0, "Screens");
+  lv_obj_t *hint = lv_obj_create(r);
+  plain(hint);
+  lv_obj_set_style_bg_opa(hint, LV_OPA_TRANSP, 0);
+  lv_obj_set_clickable(hint, false);
+  lv_obj_set_size(hint, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(hint, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(hint, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(hint, 4, 0);
+  label(hint, fonts.f12, C_MUTED, 0, 0, 0, LV_SYMBOL_DOWN);
+  label(hint, fonts.f12, C_MUTED, 0, 0, 0, "Swipe down for Home");
+  lv_obj_align(hint, LV_ALIGN_TOP_RIGHT, -16, 20);
+  for (int i = 0; i < P_COUNT; i++) {
+    // the whole cell (square + name) is the touch target
+    lv_obj_t *c = lv_obj_create(r);
+    plain(c);
+    lv_obj_set_style_bg_opa(c, LV_OPA_TRANSP, 0);
+    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(c, 6, 0);
+    bind(c, K_LIST_GO, i);
+    list_ui.cell[i] = c;
+    lv_obj_t *sq = lv_obj_create(c);
+    plain(sq);
+    lv_obj_set_clickable(sq, false);
+    lv_obj_add_flag(sq, LV_OBJ_FLAG_EVENT_BUBBLE);
+    lv_obj_set_size(sq, LIST_SQ, LIST_SQ);
+    lv_obj_set_style_radius(sq, 18, 0);
+    lv_obj_set_style_bg_opa(sq, LV_OPA_COVER, 0);
+    list_ui.sq[i] = sq;
+    list_ui.icon[i] = label(sq, fonts.icon24, C_TEXT, 0, 0, 0, "");
+    lv_obj_center(list_ui.icon[i]);
+    list_ui.name[i] = label(c, fonts.f12, C_MUTED, 0, 0, 0, "");
+    lv_label_set_long_mode(list_ui.name[i], LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_style_text_align(list_ui.name[i], LV_TEXT_ALIGN_CENTER, 0);
+    show(c, false);
+  }
+  show(r, false);
+}
+
+// Lays the cells out for the pages in the JSON and marks the page on screen.
+inline void render_list() {
+  if (list_ui.root == nullptr) return;
+  int n = std::min((int) order.size(), (int) P_COUNT);
+  int sw = screen_w(), sh = screen_h();
+  int cols = n <= 4 ? std::max(n, 1) : n <= 8 ? 4 : 5;  // up to 15: 5 x 3
+  int rows = std::max(1, (n + cols - 1) / cols);
+  const int M = 12, TOP = 50, BOTTOM = 8;
+  int cw = (sw - 2 * M) / cols;
+  int ch = std::min(100, (sh - TOP - BOTTOM) / std::max(rows, 3));
+  int x0 = (sw - cols * cw) / 2;
+  for (int i = 0; i < P_COUNT; i++) {
+    lv_obj_t *c = list_ui.cell[i];
+    if (i >= n) {
+      show(c, false);
+      continue;
+    }
+    int pg = order[i];
+    bool cur = pg == current_page;
+    uint32_t col = page_color(pg);
+    lv_obj_set_pos(c, x0 + (i % cols) * cw, TOP + (i / cols) * ch);
+    lv_obj_set_size(c, cw, ch);
+    // tinted square (the page colour at 15% over the background), solid for the page on screen
+    lv_obj_set_style_bg_color(list_ui.sq[i], cur ? lv_color_hex(col) : lv_color_mix(lv_color_hex(col), lv_color_hex(C_BG), 38), 0);
+    const std::string &g = page_icon[pg].empty() ? std::string(page_default_icon(pg)) : page_icon[pg];
+    lv_obj_set_style_text_font(list_ui.icon[i], list_icon_font(g), 0);
+    lv_obj_set_style_text_color(list_ui.icon[i], lv_color_hex(cur ? C_BG : col), 0);
+    set_text(list_ui.icon[i], g);
+    lv_obj_center(list_ui.icon[i]);
+    lv_obj_set_size(list_ui.name[i], cw, lv_font_get_line_height(fonts.f12));  // one line
+    lv_obj_set_style_text_color(list_ui.name[i], lv_color_hex(cur ? C_TEXT : C_MUTED), 0);
+    set_text(list_ui.name[i], page_name[pg].empty() ? page_default_name(pg) : page_name[pg]);
+    show(c, true);
+  }
+}
+
+inline void list_open() {
+  if (list_ui.root == nullptr || current_page == P_SAVER) return;
+  if (radar_shown) radar_close();
+  list_shown = true;
+  render_list();
+  show(list_ui.root, true);
+  render_dots();
+}
+
+inline void list_close() {
+  list_shown = false;
+  show(list_ui.root, false);
+  render_dots();
+}
+
 // Called once from the YAML after LVGL has created the page screens.
 inline void build_ui() {
   for (int p = 0; p < P_COUNT; p++) {
@@ -3274,7 +3530,8 @@ inline void build_ui() {
   build_safety();
   build_saver();
   build_dots();
-  build_alert();  // last: above the page dots
+  build_list();   // above the page dots
+  build_alert();  // last: above everything
 }
 
 // ------------------------------------------------------------------ Home Assistant state
@@ -3670,9 +3927,11 @@ inline bool apply_config(const std::string &text) {
   if (!root["rotation"].isNull() && hooks.set_rotation) hooks.set_rotation(root["rotation"] | 90);
 
   order.clear();
+  for (auto &c : page_rgb) c = -1;
   int n_clim = 0, n_lights = 0, n_bed = 0;
   for (JsonVariantConst p : pages) {
     std::string type = str(p["type"]);
+    size_t before = order.size();
     if (type == "home") {
       read_tiles(p["tiles"].as<JsonArrayConst>(), 0);
       int n = 0;
@@ -3766,6 +4025,14 @@ inline bool apply_config(const std::string &text) {
     } else if (type == "safety") {
       order.push_back(P_SAFETY);
     }
+    if (order.size() > before) {  // name and icon in the screen list
+      int pg = order.back();
+      std::string nm = str(p["name"], page_default_name(pg));
+      page_name[pg] = str(p["short_name"], nm.c_str());  // optional shorter name for the list
+      page_icon[pg] = icon(str(p["icon"]), page_default_icon(pg));
+      const char *col = p["color"].as<const char *>();
+      page_rgb[pg] = col != nullptr && col[0] == '#' && strlen(col) == 7 ? (int64_t) parse_hex(col, 0) : -1;
+    }
   }
   if (order.empty()) order.push_back(P_HOME);
   // preset labels are only known now
@@ -3779,6 +4046,7 @@ inline bool apply_config(const std::string &text) {
       }
     }
   config_loaded = true;
+  render_list();
   return true;
 }
 

@@ -14,10 +14,13 @@ edit its JSON file. **No recompile and no reflash.**
   forecast, weather station, energy (solar, battery, grid), camera, security, safety (smoke and
   water leak), plus an automatic screensaver.
 - **Repeat pages**: two AC pages, two light grids or two bed lights on the same screen.
-- **Swipe** left and right between pages; tap tiles to toggle. Only a long, deliberate drag
-  (70% of the screen by default) turns the page, and an arrow on the screen edge shows how far
-  you are. Taps show the new state straight away, with three pulsing dots on the control until
-  Home Assistant confirms.
+- **Navigation**: swipe left and right between pages, **swipe up** for a grid of all pages
+  (app-style icons whose icon, colour and name you can set in the JSON; tap one to jump there),
+  and **swipe down** from any page to go Home. Only a long, deliberate drag (70% of the screen
+  by default) counts, and a tab on the screen edge shows how far you are.
+- **Reliable touch**: the firmware cleans up the touch panel's readings itself, so a glitchy
+  reading or a missed finger-lift never turns into a wrong tap or a page change. Taps show the
+  new state straight away, with three pulsing dots on the control until Home Assistant confirms.
 - **About 700 Material Design icons** ("Home Automation" set), by name (`"mdi:ceiling-fan"`), or
   the icon the entity already has in Home Assistant.
 - **Screensaver** with a big clock, date, weather, the room's own temperature and humidity, and a
@@ -31,7 +34,9 @@ edit its JSON file. **No recompile and no reflash.**
 - **Safety page and alarm screen**: smoke and water leak sensors. An alarm puts a red full-screen
   alert over any page, with what and where; an X dismisses it.
 - **Rain radar**: a button on the Weather page opens a panel with the latest rain radar from
-  RainViewer over a dark map of your area (one still picture, refreshed every few minutes).
+  RainViewer over a dark map of your area (one still picture, refreshed every few minutes). If a
+  download fails, the time of the last picture turns amber with "not updated" and the screen
+  tries again a minute later.
 - **Camera page**: up to 2 cameras and 2 buttons (privacy, siren, scenes...). The feed starts
   only when you tap PLAY and downloads in the background, so the screen never freezes.
 - The layout is **cached in flash**, so a screen boots into its last layout even when Home Assistant
@@ -139,7 +144,8 @@ These mockups were drawn before the build. Each page in the firmware follows its
 ![Design mockups](docs/design-overview.png)
 
 The screenshots at the top come from a desktop LVGL simulator running the real `bedside.h`
-with [`config/example.json`](config/example.json). They are in
+with [`config/example.json`](config/example.json): every page, the rain radar panel, the smoke
+alarm screen, the screen list and the swipe-up tab, and the screensaver. They are in
 [`docs/screenshots/`](docs/screenshots/), and each mockup is in [`docs/design/`](docs/design/).
 
 ## Notes

@@ -10,7 +10,7 @@ Top level:
 | `brightness` | Backlight %, normal use | 100 |
 | `screensaver_after` | Seconds without a touch before the screensaver (0 = never) | 300 |
 | `page_animation` | `"none"`: pages change instantly (default, smoothest on this screen). `"slide"`: short slide | none |
-| `swipe_distance` | How far a finger must drag sideways to change the page, in % of the screen width (20 to 95) | 70 |
+| `swipe_distance` | How far a finger must drag to change the page, in % of the screen width (sideways) or height (up/down for the screen list and Home), 20 to 95 | 70 |
 | `greeting_name` | Name in the screensaver greeting: "Good morning" 5:00-9:59, "Good evening" 17:00-19:59, "Good night" 20:00-1:59, "Hi" at other times. Leave out for no greeting | none |
 | `screensaver_brightness` | Backlight % during the screensaver in daytime (sunrise to sunset) | 30 |
 | `night_screensaver_brightness` | Backlight % during the screensaver between sunset and sunrise (from Home Assistant's `sun.sun`) while all `night_lights` are off | same as `screensaver_brightness` |
@@ -94,6 +94,29 @@ Page types (the order in `pages` is the swipe order; the screensaver is automati
 | `safety` | No keys: uses the top-level `safety` block. All clear / Smoke / Leak status and every sensor with its state (alarms first, then sensors with no signal) | 1 |
 | `camera` | `cameras`: up to 2 `{entity, name}`, `buttons`: up to 2 `{entity, name, icon}`, `refresh_seconds` (how often the picture updates while playing; the feed only starts when PLAY is tapped and stops when you leave the page) | 1 |
 
+## Screen list
+
+Swipe up on any page to see all pages as a grid of app-style icons: a rounded square tinted in
+the page's colour with the page's name below, in JSON order. The page on screen has a solid
+square. Tap one to open it; swipe down to go back to Home.
+
+Every page type takes three optional keys for its icon in the list:
+
+| Key | What it does | Default |
+|---|---|---|
+| `icon` | Icon name (see Icons below) | per page type: home, air-conditioner, lightbulb-group, bed, calendar, weather-partly-cloudy, weather-windy (station), solar-power, cctv, shield-home, smoke-detector |
+| `color` | `"#RRGGBB"`: the icon's colour; the square is the same colour at 15%, solid for the page on screen | Home #EEF1F4, AC #4FB3FF, lights and bed lights #FFB547, calendar/weather/station #7CC4FF, energy and safety #5BD68A, camera #C9B6FF, security #FF8A7D |
+| `short_name` | A shorter label for the list only | the page's `name`, or the page type's name such as "Calendar" |
+
+```json
+{ "type": "climate", "entity": "climate.bedroom_ac", "name": "Bedroom air conditioner", "short_name": "Bedroom AC", "color": "#4FB3FF" }
+```
+
+The default icons are drawn at 32 px; any other `icon` is drawn at 24 px unless you add it to
+the `icon_32` font in `bedside-common.yaml`.
+
+![Screen list](screenshots/screen-list.png) ![Swiping up](screenshots/swipe-up.png)
+
 Tiles and camera buttons toggle any entity (light, switch, fan, siren, cover...). Scenes and
 scripts are run, buttons are pressed, and a climate tile turns the AC on/off.
 
@@ -126,7 +149,11 @@ page (the screensaver too). Swipes do nothing while it is open.
 ![Rain radar panel](screenshots/radar.png)
 
 - The screen downloads straight from the internet: `api.rainviewer.com` (which radar picture is
-  newest) and `tilecache.rainviewer.com` (the picture), over https without a certificate check.
+  newest) and `tilecache.rainviewer.com` (the picture), over plain http (a TLS session needs a
+  big block of internal RAM that is often gone after hours of running), and over https without a
+  certificate check only if http fails.
+- If a reload fails, the last picture stays up, its time turns amber with "not updated", and the
+  screen tries again a minute later.
 - RainViewer's free API gives zoom 7 at most and only its "Universal Blue" colours. The screen
   asks for a 512 px picture, which has zoom 8 detail: about 270 x 140 km near the equator, less
   further north.
@@ -151,7 +178,12 @@ A complete example is in [`config/example.json`](../config/example.json).
 - **Changing pages**: drag sideways across `swipe_distance` % of the screen width (70% by
   default). While you drag, a tab with an arrow grows from the edge the next page comes from;
   it turns blue once the drag is long enough, and the page changes when you lift your finger.
-  Drag back before lifting to cancel. Up/down drags never change the page.
+  Drag back before lifting to cancel.
+- **Screen list and Home**: drag up across `swipe_distance` % of the screen height to open the
+  screen list; drag down to go to Home from any page (this also closes the list). A tab with the
+  list or Home icon grows from the bottom or top edge while you drag. Drags that are more
+  sideways than up/down still turn pages. Swipes do nothing on the screensaver, the alarm screen
+  or the radar panel.
 - **Taps**: a touch counts as a tap if the finger moves less than about 28 px. A touch that
   turns into a page drag never presses the button it started on.
 - **Waiting for Home Assistant**: after a tap, three pulsing dots show on the control until
