@@ -17,6 +17,10 @@ esp32:
   flash_size: 16MB
   framework:
     type: esp-idf
+    sdkconfig_options:
+      # TLS (the radar's https fallback) takes its buffers from PSRAM, so it still works when
+      # the internal RAM is fragmented after hours of running
+      CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: y
 
 psram:
   mode: octal
@@ -144,6 +148,7 @@ font:
       - "\U000F1502" # water-alert (water leak)
       - "\U000F0156" # close (dismiss the alarm screen, close the radar)
       - "\U000F0437" # radar (weather page radar button)
+      - "\U000F0570" # view-grid (swipe-up tab: screen list)
       - "\U000F0B69" # camera-control
       - "\U000F0108" # camera-switch
       - "\U000F0D5D" # camera-outline
@@ -922,6 +927,24 @@ font:
       - "\U000F1502" # water-alert
       - "\U000F1930" # smoke-detector-variant-alert
 
+  # Screen list (swipe up): the default page icons at 32 px. A page "icon" that is not
+  # here is drawn at 24 px.
+  - file: *mdi
+    id: icon_32
+    size: 32
+    glyphs:
+      - "\U000F02DC" # home
+      - "\U000F001B" # air-conditioner
+      - "\U000F1253" # lightbulb-group
+      - "\U000F02E3" # bed
+      - "\U000F00ED" # calendar
+      - "\U000F0595" # weather-partly-cloudy
+      - "\U000F059D" # weather-windy
+      - "\U000F0A72" # solar-power
+      - "\U000F07AE" # cctv
+      - "\U000F068A" # shield-home
+      - "\U000F0392" # smoke-detector
+
 # ---------- Camera ----------
 # The feed itself is downloaded and decoded in the background by bedside/camfeed.h.
 # This never-used online_image only makes ESPHome build the JPEG decoder library it needs.
@@ -1157,6 +1180,8 @@ lvgl:
       text_font: icon_24
     - id: font_refs_icon44
       text_font: icon_44
+    - id: font_refs_icon32
+      text_font: icon_32
   # The order of these pages must match the Page enum in bedside.h.
   pages:
     - id: p_home
@@ -1223,6 +1248,7 @@ lvgl:
         fonts.icon18 = id(icon_18).get_lv_font();
         fonts.icon24 = id(icon_24).get_lv_font();
         fonts.icon44 = id(icon_44).get_lv_font();
+        fonts.icon32 = id(icon_32).get_lv_font();
         clock_src = id(ha_time);
         ha_url = "${ha_url}";
 

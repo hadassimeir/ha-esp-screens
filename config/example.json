@@ -72,6 +72,7 @@
     {
       "type": "station",
       "name": "Weather station",
+      "short_name": "Station",
       "temperature": "sensor.ws_temperature",
       "feels_like": "sensor.ws_feels_like",
       "humidity": "sensor.ws_humidity",

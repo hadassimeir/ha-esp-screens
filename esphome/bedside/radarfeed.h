@@ -132,7 +132,11 @@ namespace radarfeed {
 
 static const char *const TAG = "radar";
 static const int MAX_FILE = 256 * 1024;
-static const char *const MAPS_URL = "https://api.rainviewer.com/public/weather-maps.json";
+// Plain http first: RainViewer serves it, and it needs no TLS session. A TLS handshake wants
+// ~40 KB of contiguous internal RAM, which after some hours of LVGL, the camera and the HA API
+// is often no longer there; the downloads then failed for good and the panel kept showing the
+// last picture it got. https stays as the fallback.
+static const char *const MAPS_URL = "http://api.rainviewer.com/public/weather-maps.json";
 
 enum Status { IDLE = 0, LOADING, OK, ERROR };
 
@@ -155,7 +159,7 @@ inline Feed feed;
 
 // Downloads url into feed.buf. Returns the size, or -1. https works without a certificate
 // check (http_request: verify_ssl: false turns that on for the whole firmware).
-inline int download(const std::string &url) {
+inline int download_once(const std::string &url) {
   esp_http_client_config_t cfg = {};
   cfg.url = url.c_str();
   cfg.timeout_ms = 15000;
@@ -182,6 +186,21 @@ inline int download(const std::string &url) {
   }
   esp_http_client_close(c);
   esp_http_client_cleanup(c);
+  return len;
+}
+
+// RainViewer URLs go over plain http, and only if that fails over https.
+inline int download(const std::string &url) {
+  if (url.rfind("https://", 0) == 0 && url.find(".rainviewer.com/") != std::string::npos) {
+    int len = download_once("http://" + url.substr(8));
+    if (len > 0) return len;
+  }
+  int len = download_once(url);
+  if (len <= 0 && url.rfind("https://", 0) == 0)
+    ESP_LOGW(TAG, "https failed; largest free internal RAM block %u bytes",
+             (unsigned) heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+  if (len <= 0 && url.rfind("http://", 0) == 0 && url.find(".rainviewer.com/") != std::string::npos)
+    len = download_once("https://" + url.substr(7));
   return len;
 }
 
@@ -213,6 +232,7 @@ inline void task_main(void *) {
     }
     len = download(radar_url(host, path, lat, lon));
     if (len <= 0) {
+      ESP_LOGW(TAG, "radar frame did not download");
       feed.status = ERROR;
       continue;
     }

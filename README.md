@@ -18,6 +18,8 @@ edit its JSON file. **No recompile and no reflash.**
   (70% of the screen by default) turns the page, and an arrow on the screen edge shows how far
   you are. Taps show the new state straight away, with three pulsing dots on the control until
   Home Assistant confirms.
+- **Swipe up** for a grid of all pages (app-style icons, colours and names set in the JSON);
+  **swipe down** from any page to go Home.
 - **About 700 Material Design icons** ("Home Automation" set), by name (`"mdi:ceiling-fan"`), or
   the icon the entity already has in Home Assistant.
 - **Screensaver** with a big clock, date, weather, the room's own temperature and humidity, and a
