@@ -1050,6 +1050,146 @@ inline void set_text(lv_obj_t *l, const std::string &s) {
   if (l != nullptr && strcmp(lv_label_get_text(l), s.c_str()) != 0) lv_label_set_text(l, s.c_str());
 }
 
+// Sliding clock digits: when the time changes, each digit that differs slides up and fades out
+// while the new one follows from below. The clock stays a normal label; for the length of the
+// slide its own text is made invisible and the digits are drawn on top of it. Everything here
+// works in real pixels (from the label's position and font), so it needs no scaling.
+static const uint32_t CLOCK_SLIDE_MS = 500;
+struct SlideClock {
+  lv_obj_t *lbl;
+  std::string from;  // the text sliding out, empty when not sliding
+  int32_t pos = 0;   // 0..1024, progress of the slide
+};
+
+// Left edge of each character, laid out like the label does it.
+inline void clock_layout(const lv_obj_t *l, const lv_font_t *f, const std::string &s, int32_t *x) {
+  lv_area_t a;
+  lv_obj_get_coords(l, &a);
+  int32_t w = 0;
+  for (size_t i = 0; i < 5; i++) {
+    x[i] = w;
+    w += lv_font_get_glyph_width(f, (uint8_t) s[i], i < 4 ? (uint8_t) s[i + 1] : 0);
+  }
+  lv_text_align_t al = lv_obj_get_style_text_align(l, LV_PART_MAIN);
+  int32_t room = lv_area_get_width(&a) - w;
+  int32_t x0 = a.x1 + (al == LV_TEXT_ALIGN_CENTER ? room / 2 : al == LV_TEXT_ALIGN_RIGHT ? room : 0);
+  for (size_t i = 0; i < 5; i++) x[i] += x0;
+}
+
+// The strip the digits slide in: their own height plus a little margin.
+inline void clock_strip(const lv_obj_t *l, const lv_font_t *f, lv_area_t *a) {
+  lv_font_glyph_dsc_t g;
+  lv_font_get_glyph_dsc(f, &g, '0', 0);
+  lv_obj_get_coords(l, a);
+  int32_t bottom = a->y1 + f->line_height - f->base_line - g.ofs_y, m = g.box_h / 14 + 1;
+  a->y2 = bottom - 1 + m;
+  a->y1 = bottom - g.box_h - m;
+}
+
+inline void on_clock_event(lv_event_t *e) {
+  auto *c = (SlideClock *) lv_event_get_user_data(e);
+  const lv_font_t *f = lv_obj_get_style_text_font(c->lbl, LV_PART_MAIN);
+  if (lv_event_get_code(e) == LV_EVENT_REFR_EXT_DRAW_SIZE) {
+    // Home's clock is as wide as its text, and the old time can be wider than the new one
+    bool fits = lv_obj_get_style_text_align(c->lbl, LV_PART_MAIN) != LV_TEXT_ALIGN_AUTO;
+    lv_event_set_ext_draw_size(e, fits ? 0 : f->line_height / 2);
+    return;
+  }
+  if (c->from.empty()) return;
+  std::string to = lv_label_get_text(c->lbl);
+  lv_layer_t *layer = lv_event_get_layer(e);
+  lv_area_t strip, lbl, clip = layer->_clip_area;
+  clock_strip(c->lbl, f, &strip);
+  lv_obj_get_coords(c->lbl, &lbl);
+  layer->_clip_area.y1 = std::max(clip.y1, strip.y1);
+  layer->_clip_area.y2 = std::min(clip.y2, strip.y2);
+  if (layer->_clip_area.y1 <= layer->_clip_area.y2) {
+    int32_t x0[5], x1[5], dist = lv_area_get_height(&strip);
+    clock_layout(c->lbl, f, c->from, x0);
+    clock_layout(c->lbl, f, to, x1);
+    float t = c->pos / 1024.0f;
+    float p = t < 0.5f ? 4 * t * t * t : 1 - (2 - 2 * t) * (2 - 2 * t) * (2 - 2 * t) / 2;  // ease in and out
+    lv_draw_label_dsc_t d;
+    lv_draw_label_dsc_init(&d);
+    d.font = f;
+    d.color = lv_obj_get_style_text_color(c->lbl, LV_PART_MAIN);
+    auto draw = [&](char ch, int32_t x, int32_t dy, float opa) {
+      lv_point_t at = {x, lbl.y1 + dy};
+      d.opa = (lv_opa_t) lroundf(opa * 255);
+      lv_draw_character(layer, &d, &at, (uint8_t) ch);
+    };
+    for (int i = 0; i < 5; i++) {
+      int32_t x = x0[i] + (int32_t) lroundf((x1[i] - x0[i]) * p);
+      if (c->from[i] == to[i]) {
+        draw(to[i], x, 0, 1);
+      } else {
+        int32_t up = (int32_t) lroundf(dist * p);
+        draw(c->from[i], x, -up, 1 - p);
+        draw(to[i], x, dist - up, p);
+      }
+    }
+  }
+  layer->_clip_area = clip;
+}
+
+// Give a clock label the slide. Its text is then set with set_clock().
+inline SlideClock *slide_clock(lv_obj_t *l) {
+  auto *c = new SlideClock{l};
+  lv_obj_add_event_cb(l, on_clock_event, LV_EVENT_DRAW_POST, c);
+  lv_obj_add_event_cb(l, on_clock_event, LV_EVENT_REFR_EXT_DRAW_SIZE, c);
+  lv_obj_refresh_ext_draw_size(l);
+  return c;
+}
+
+inline void clock_slide_step(void *var, int32_t v) {
+  auto *c = (SlideClock *) var;
+  c->pos = v;
+  if (c->from.empty()) return;
+  // redraw only the digits that change or move aside: the less to draw, the smoother
+  const lv_font_t *f = lv_obj_get_style_text_font(c->lbl, LV_PART_MAIN);
+  std::string to = lv_label_get_text(c->lbl);
+  int32_t x0[5], x1[5];
+  clock_layout(c->lbl, f, c->from, x0);
+  clock_layout(c->lbl, f, to, x1);
+  lv_area_t a;
+  clock_strip(c->lbl, f, &a);
+  int32_t m = lv_area_get_height(&a) / 10 + 1, left = INT32_MAX, right = INT32_MIN;
+  for (int i = 0; i < 5; i++) {
+    if (c->from[i] == to[i] && x0[i] == x1[i]) continue;
+    left = std::min(left, std::min(x0[i], x1[i]) - m);
+    right = std::max(right, std::max(x0[i] + (int32_t) lv_font_get_glyph_width(f, (uint8_t) c->from[i], 0),
+                                     x1[i] + (int32_t) lv_font_get_glyph_width(f, (uint8_t) to[i], 0)) + m);
+  }
+  a.x1 = left;
+  a.x2 = right;
+  lv_obj_invalidate_area(c->lbl, &a);
+}
+
+inline void set_clock(SlideClock *c, const std::string &hm) {
+  std::string old = lv_label_get_text(c->lbl);
+  if (old == hm) return;
+  // No slide for the first time shown ("--:--") or on a page that is not on screen.
+  bool slide = old.size() == 5 && hm.size() == 5 && old[0] != '-' && lv_obj_is_visible(c->lbl);
+  lv_anim_delete(c, clock_slide_step);
+  c->from = slide ? old : "";
+  c->pos = 0;
+  lv_label_set_text(c->lbl, hm.c_str());
+  lv_obj_set_style_text_opa(c->lbl, slide ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+  if (!slide) return;
+  lv_anim_t a;
+  lv_anim_init(&a);
+  lv_anim_set_var(&a, c);
+  lv_anim_set_values(&a, 0, 1024);
+  lv_anim_set_duration(&a, CLOCK_SLIDE_MS);
+  lv_anim_set_exec_cb(&a, clock_slide_step);
+  lv_anim_set_completed_cb(&a, [](lv_anim_t *an) {
+    auto *k = (SlideClock *) an->var;
+    k->from.clear();
+    lv_obj_set_style_text_opa(k->lbl, LV_OPA_COVER, 0);
+  });
+  lv_anim_start(&a);
+}
+
 inline void show(lv_obj_t *o, bool visible) {
   if (o == nullptr) return;
   if (visible)
@@ -1392,6 +1532,7 @@ struct AlertUI {
 };
 inline AlertUI alert_ui;
 inline std::vector<lv_obj_t *> header_clocks;
+inline std::vector<SlideClock *> slide_clocks;  // every clock: Home, screensaver, page headers
 inline lv_obj_t *dots_row = nullptr;
 inline lv_obj_t *dots[P_COUNT] = {};
 inline lv_obj_t *status_lbl = nullptr;  // "waiting for config" on the home page
@@ -2377,15 +2518,13 @@ inline void render_clock() {
   auto t = clock_src->now();
   if (!t.is_valid()) return;
   std::string hm = t.strftime("%H:%M");
-  set_text(home_ui.clock, hm);
-  set_text(saver_ui.clock, hm);
+  for (auto *c : slide_clocks) set_clock(c, hm);
   // Home: "Wednesday, 16 Dec" when it fits next to the status icons, else "Wed, 16 Dec"
   std::string d = t.strftime("%A, %d %b");
   if (text_width(fonts.f20, d) > 186) d = t.strftime("%a, %d %b");
   set_text(home_ui.date, d);
   set_text(saver_ui.date, t.strftime("%A, %d %B"));
   set_text(saver_ui.greeting, greeting_for(t.hour));
-  for (auto *l : header_clocks) set_text(l, hm);
 }
 
 inline void render_all() {
@@ -2686,6 +2825,7 @@ inline lv_obj_t *header(int page, const char *title, lv_obj_t **title_out = null
   lv_obj_t *c = label(s, fonts.f14, C_MUTED, 400, 18, 62, "--:--");
   lv_obj_set_style_text_align(c, LV_TEXT_ALIGN_RIGHT, 0);
   header_clocks.push_back(c);
+  slide_clocks.push_back(slide_clock(c));
   return t;
 }
 
@@ -2738,6 +2878,7 @@ inline void layout_home(int count) {
 inline void build_home() {
   lv_obj_t *s = screens[P_HOME];
   home_ui.clock = label(s, fonts.clock60, C_TEXT, 18, 12, 0, "--:--");
+  slide_clocks.push_back(slide_clock(home_ui.clock));
   home_ui.date = label(s, fonts.f20, C_TEXT, 18, 80, 188, "");
   // status icons right of the clock: alarm lock, power source, open door, smoke/leak
   lv_obj_t *col = lv_obj_create(s);
@@ -3240,6 +3381,7 @@ inline void build_saver() {
   lv_obj_set_style_text_align(saver_ui.greeting, LV_TEXT_ALIGN_CENTER, 0);
   saver_ui.clock = label(s, fonts.clock120, 0xD8DDE3, 0, 52, 480, "--:--");
   lv_obj_set_style_text_align(saver_ui.clock, LV_TEXT_ALIGN_CENTER, 0);
+  slide_clocks.push_back(slide_clock(saver_ui.clock));
   saver_ui.date = label(s, fonts.f28, 0xD8DDE3, 0, 180, 480, "");
   lv_obj_set_style_text_align(saver_ui.date, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_t *row = lv_obj_create(s);
