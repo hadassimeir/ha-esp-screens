@@ -6,6 +6,9 @@
 # Edit that file, then press "Reload screen config" on the device in Home Assistant.
 
 esphome:
+  # Right-to-left order for Hebrew text (LVGL leaves it out by default)
+  build_flags:
+    - -DLV_USE_BIDI=1
   includes:
     - bedside/bedside.h
     - bedside/camfeed.h
@@ -135,6 +138,35 @@ font:
     id: clock_120
     size: 120
     glyphs: "0123456789:-"
+  # Hebrew letters: LVGL's built-in Montserrat has none, so bedside.h falls back to these
+  - file: &hebrew
+      type: gfonts
+      family: Rubik
+      weight: 500
+    id: hebrew_12
+    size: 12
+    bpp: 4
+    glyphs: &hebrew_glyphs "אבגדהוזחטיךכלםמןנסעףפץצקרשת־׳״₪"
+  - file: *hebrew
+    id: hebrew_14
+    size: 14
+    bpp: 4
+    glyphs: *hebrew_glyphs
+  - file: *hebrew
+    id: hebrew_16
+    size: 16
+    bpp: 4
+    glyphs: *hebrew_glyphs
+  - file: *hebrew
+    id: hebrew_20
+    size: 20
+    bpp: 4
+    glyphs: *hebrew_glyphs
+  - file: *hebrew
+    id: hebrew_28
+    size: 28
+    bpp: 4
+    glyphs: *hebrew_glyphs
   # Tiles and small buttons can use any "Home Automation" icon of Material Design Icons
   # (about 700, names in the README). The big 44 px size only has the short list below.
   - file: &mdi
@@ -1174,6 +1206,16 @@ lvgl:
       text_font: clock_60
     - id: font_refs_clock120
       text_font: clock_120
+    - id: font_refs_hebrew12
+      text_font: hebrew_12
+    - id: font_refs_hebrew14
+      text_font: hebrew_14
+    - id: font_refs_hebrew16
+      text_font: hebrew_16
+    - id: font_refs_hebrew20
+      text_font: hebrew_20
+    - id: font_refs_hebrew28
+      text_font: hebrew_28
     - id: font_refs_icon18
       text_font: icon_18
     - id: font_refs_icon24
@@ -1236,11 +1278,11 @@ lvgl:
                                       id(p_weather), id(p_station), id(p_energy), id(p_camera),
                                       id(p_security), id(p_safety), id(p_saver)};
         for (int i = 0; i < P_COUNT; i++) screens[i] = pages[i]->obj;
-        fonts.f12 = &lv_font_montserrat_12;
-        fonts.f14 = &lv_font_montserrat_14;
-        fonts.f16 = &lv_font_montserrat_16;
-        fonts.f20 = &lv_font_montserrat_20;
-        fonts.f28 = &lv_font_montserrat_28;
+        fonts.f12 = with_fallback(lv_font_montserrat_12, id(hebrew_12).get_lv_font());
+        fonts.f14 = with_fallback(lv_font_montserrat_14, id(hebrew_14).get_lv_font());
+        fonts.f16 = with_fallback(lv_font_montserrat_16, id(hebrew_16).get_lv_font());
+        fonts.f20 = with_fallback(lv_font_montserrat_20, id(hebrew_20).get_lv_font());
+        fonts.f28 = with_fallback(lv_font_montserrat_28, id(hebrew_28).get_lv_font());
         fonts.f40 = &lv_font_montserrat_40;
         fonts.f48 = &lv_font_montserrat_48;
         fonts.clock60 = id(clock_60).get_lv_font();

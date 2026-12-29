@@ -164,5 +164,5 @@ alarm screen, the screen list and the swipe-up tab, and the screensaver. They ar
 
 ## License
 
-[MIT](LICENSE). The Material Design Icons font and the Montserrat font are downloaded at build
+[MIT](LICENSE). The Material Design Icons, Montserrat and Rubik (Hebrew letters) fonts are downloaded at build
 time and keep their own licenses (Apache 2.0 and SIL Open Font License).

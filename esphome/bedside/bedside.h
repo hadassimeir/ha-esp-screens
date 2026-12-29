@@ -94,6 +94,14 @@ struct Fonts {
 };
 inline Fonts fonts;
 
+// Copy of a font that takes the letters it does not have (Hebrew) from another one. The
+// built-in fonts are constants in flash, so their fallback cannot be set directly.
+inline const lv_font_t *with_fallback(const lv_font_t &base, const lv_font_t *fallback) {
+  auto *f = new lv_font_t(base);  // lives as long as the UI
+  f->fallback = fallback;
+  return f;
+}
+
 inline lv_obj_t *screens[P_COUNT] = {};
 inline esphome::time::RealTimeClock *clock_src = nullptr;
 inline std::string ha_url;  // e.g. http://192.168.1.10:8123 (no trailing slash)
@@ -1018,6 +1026,21 @@ inline lv_obj_t *box(lv_obj_t *p, int x, int y, int w, int h, uint32_t bg, int r
   return o;
 }
 
+// Text whose first letter is Hebrew reads from right to left and starts at the right edge.
+inline void set_direction(lv_obj_t *l, const char *s) {
+  bool rtl = false;
+  for (; *s != 0; s++) {
+    uint8_t c = *s;
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) break;
+    if (c == 0xD6 || c == 0xD7) {  // first byte of every Hebrew letter in UTF-8
+      rtl = true;
+      break;
+    }
+  }
+  if (rtl != (lv_obj_get_style_base_dir(l, LV_PART_MAIN) == LV_BASE_DIR_RTL))
+    lv_obj_set_style_base_dir(l, rtl ? LV_BASE_DIR_RTL : LV_BASE_DIR_LTR, 0);
+}
+
 inline lv_obj_t *label(lv_obj_t *p, const lv_font_t *font, uint32_t color, int x, int y, int w = 0,
                        const char *text = "") {
   lv_obj_t *l = lv_label_create(p);
@@ -1029,6 +1052,7 @@ inline lv_obj_t *label(lv_obj_t *p, const lv_font_t *font, uint32_t color, int x
     lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
   }
   lv_label_set_text(l, text);
+  set_direction(l, text);
   return l;
 }
 
@@ -1047,7 +1071,9 @@ inline int text_width(const lv_font_t *f, const std::string &s) {
 }
 
 inline void set_text(lv_obj_t *l, const std::string &s) {
-  if (l != nullptr && strcmp(lv_label_get_text(l), s.c_str()) != 0) lv_label_set_text(l, s.c_str());
+  if (l == nullptr || strcmp(lv_label_get_text(l), s.c_str()) == 0) return;
+  lv_label_set_text(l, s.c_str());
+  set_direction(l, s.c_str());
 }
 
 // Sliding clock digits: when the time changes, each digit that differs slides up and fades out
@@ -3902,6 +3928,39 @@ inline void on_forecast(const std::string &body) {
   render_weather();
 }
 
+// Text typed on a phone, made safe for the screen: long dashes and curly quotes become the
+// plain ones (the fonts lack them, and LVGL only orders the plain ones correctly inside
+// right-to-left text), and Hebrew vowel points and invisible direction marks are left out.
+inline std::string clean_text(const std::string &s) {
+  std::string out;
+  for (size_t i = 0; i < s.size();) {
+    uint8_t c = s[i];
+    size_t n = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+    uint32_t u = c;
+    if (n > 1) {
+      u = c & (0xFF >> (n + 1));
+      for (size_t k = 1; k < n && i + k < s.size(); k++) u = (u << 6) | ((uint8_t) s[i + k] & 0x3F);
+    }
+    bool points = u >= 0x591 && u <= 0x5C7 && u != 0x5BE && u != 0x5C0 && u != 0x5C3 && u != 0x5C6;
+    bool marks = (u >= 0x200B && u <= 0x200F) || (u >= 0x202A && u <= 0x202E) || (u >= 0x2066 && u <= 0x2069) ||
+                 u == 0xFE0F || u == 0xFEFF;
+    if (u >= 0x2010 && u <= 0x2015)
+      out += '-';
+    else if (u == 0x2018 || u == 0x2019)
+      out += '\'';
+    else if (u >= 0x201C && u <= 0x201E)
+      out += '"';
+    else if (u == 0x2026)
+      out += "...";
+    else if (u == 0xA0)
+      out += ' ';
+    else if (!points && !marks)
+      out += s.substr(i, n);
+    i += n;
+  }
+  return out;
+}
+
 // Calendar lines: "E~2026-12-14|14:00|15:00|Title~2026-12-15|AD||Holiday"
 inline void on_calendar(const std::string &body) {
   auto parts = split(body, '~');
@@ -3916,6 +3975,7 @@ inline void on_calendar(const std::string &body) {
     e.end = f[2];
     e.title = f[3];
     for (size_t k = 4; k < f.size(); k++) e.title += "/" + f[k];
+    e.title = clean_text(e.title);
     events.push_back(e);
   }
   render_calendar();
