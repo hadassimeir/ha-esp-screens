@@ -23,6 +23,8 @@ edit its JSON file. **No recompile and no reflash.**
   new state straight away, with three pulsing dots on the control until Home Assistant confirms.
 - **About 700 Material Design icons** ("Home Automation" set), by name (`"mdi:ceiling-fan"`), or
   the icon the entity already has in Home Assistant.
+- **Sliding clock digits**: when the time changes, the digits that differ slide up and fade into the
+  new ones, on every clock (screensaver, Home and page headers)
 - **Screensaver** with a big clock, date, weather, the room's own temperature and humidity, and a
   greeting ("Good morning, Alex").
   It has its own day and night brightness, and a different night brightness while chosen
@@ -162,5 +164,5 @@ alarm screen, the screen list and the swipe-up tab, and the screensaver. They ar
 
 ## License
 
-[MIT](LICENSE). The Material Design Icons font and the Montserrat font are downloaded at build
+[MIT](LICENSE). The Material Design Icons, Montserrat and Rubik (Hebrew letters) fonts are downloaded at build
 time and keep their own licenses (Apache 2.0 and SIL Open Font License).
