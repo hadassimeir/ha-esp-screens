@@ -83,10 +83,27 @@ output:
   - platform: ledc
     pin: GPIO1
     id: backlight_pwm
+  # What the Backlight light drives: its level, times the dip while a page fades
+  # (hooks.fade_level below). So fades never change the light in Home Assistant.
+  - platform: template
+    id: backlight_out
+    type: float
+    write_action:
+      - lambda: |-
+          id(backlight_level) = state;
+          id(backlight_pwm).set_level(state * id(backlight_fade));
+
+globals:
+  - id: backlight_level
+    type: float
+    initial_value: "0"
+  - id: backlight_fade
+    type: float
+    initial_value: "1"
 
 light:
   - platform: monochromatic
-    output: backlight_pwm
+    output: backlight_out
     name: Backlight
     id: backlight
     restore_mode: ALWAYS_ON
@@ -1310,6 +1327,10 @@ lvgl:
           auto call = id(backlight).turn_on();
           call.set_brightness(v);
           call.perform();
+        };
+        hooks.fade_level = [](float v) {
+          id(backlight_fade) = powf(v, 2.8f);  // even steps to the eye, like the light's own gamma
+          id(backlight_pwm).set_level(id(backlight_level) * id(backlight_fade));
         };
         hooks.set_rotation = [](int angle) { id(lvgl_main)->set_rotation(angle); };
         hooks.show_page = [](size_t page, int dir) {

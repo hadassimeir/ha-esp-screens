@@ -23,6 +23,8 @@ edit its JSON file. **No recompile and no reflash.**
   new state straight away, with three pulsing dots on the control until Home Assistant confirms.
 - **About 700 Material Design icons** ("Home Automation" set), by name (`"mdi:ceiling-fan"`), or
   the icon the entity already has in Home Assistant.
+- **Soft page fades**: the backlight dips for a moment while the page changes, and a little slower when
+  the screensaver starts or wakes. Set `page_animation` to `"none"` for instant changes.
 - **Sliding clock digits**: when the time changes, the digits that differ slide up and fade into the
   new ones, on every clock (screensaver, Home and page headers)
 - **Screensaver** with a big clock, date, weather, the room's own temperature and humidity, and a

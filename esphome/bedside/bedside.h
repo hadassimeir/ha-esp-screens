@@ -80,6 +80,7 @@ struct Hooks {
   std::function<void()> fetch_calendar;
   std::function<void()> fetch_forecast;
   std::function<void(float)> set_backlight;  // 0..1
+  std::function<void(float)> fade_level;     // 0..1 on top of the backlight, while a page fades
   std::function<void(int)> set_rotation;
   std::function<void(const std::string &, const std::string &)> select_option;  // entity, option
   std::function<void(const std::string &, double, double)> fetch_radar;          // base map url, lat, lon
@@ -1083,23 +1084,30 @@ inline void set_text(lv_obj_t *l, const std::string &s) {
 static const uint32_t CLOCK_SLIDE_MS = 500;
 struct SlideClock {
   lv_obj_t *lbl;
-  std::string from;  // the text sliding out, empty when not sliding
+  std::string from;  // the text sliding out (padded), empty when not sliding
   int32_t pos = 0;   // 0..1024, progress of the slide
 };
 
-// Left edge of each character, laid out like the label does it.
-inline void clock_layout(const lv_obj_t *l, const lv_font_t *f, const std::string &s, int32_t *x) {
+// "9:59" -> " 9:59", so its characters line up with those of "10:00".
+inline std::string clock_pad(const std::string &s) { return s.size() == 4 ? " " + s : s; }
+
+// Left edge of each character of a padded time, laid out like the label does it. The missing
+// first digit takes no room; its place is just left of the next one, as wide as the digit that
+// the other time has there, so that digit slides in or out without crossing its neighbour.
+inline void clock_layout(const lv_obj_t *l, const lv_font_t *f, const std::string &s, const std::string &other,
+                         int32_t *x) {
   lv_area_t a;
   lv_obj_get_coords(l, &a);
   int32_t w = 0;
   for (size_t i = 0; i < 5; i++) {
     x[i] = w;
-    w += lv_font_get_glyph_width(f, (uint8_t) s[i], i < 4 ? (uint8_t) s[i + 1] : 0);
+    if (s[i] != ' ') w += lv_font_get_glyph_width(f, (uint8_t) s[i], i < 4 ? (uint8_t) s[i + 1] : 0);
   }
   lv_text_align_t al = lv_obj_get_style_text_align(l, LV_PART_MAIN);
   int32_t room = lv_area_get_width(&a) - w;
   int32_t x0 = a.x1 + (al == LV_TEXT_ALIGN_CENTER ? room / 2 : al == LV_TEXT_ALIGN_RIGHT ? room : 0);
   for (size_t i = 0; i < 5; i++) x[i] += x0;
+  if (s[0] == ' ' && other[0] != ' ') x[0] = x[1] - lv_font_get_glyph_width(f, (uint8_t) other[0], 0);
 }
 
 // The strip the digits slide in: their own height plus a little margin.
@@ -1122,7 +1130,7 @@ inline void on_clock_event(lv_event_t *e) {
     return;
   }
   if (c->from.empty()) return;
-  std::string to = lv_label_get_text(c->lbl);
+  std::string to = clock_pad(lv_label_get_text(c->lbl));
   lv_layer_t *layer = lv_event_get_layer(e);
   lv_area_t strip, lbl, clip = layer->_clip_area;
   clock_strip(c->lbl, f, &strip);
@@ -1131,8 +1139,8 @@ inline void on_clock_event(lv_event_t *e) {
   layer->_clip_area.y2 = std::min(clip.y2, strip.y2);
   if (layer->_clip_area.y1 <= layer->_clip_area.y2) {
     int32_t x0[5], x1[5], dist = lv_area_get_height(&strip);
-    clock_layout(c->lbl, f, c->from, x0);
-    clock_layout(c->lbl, f, to, x1);
+    clock_layout(c->lbl, f, c->from, to, x0);
+    clock_layout(c->lbl, f, to, c->from, x1);
     float t = c->pos / 1024.0f;
     float p = t < 0.5f ? 4 * t * t * t : 1 - (2 - 2 * t) * (2 - 2 * t) * (2 - 2 * t) / 2;  // ease in and out
     lv_draw_label_dsc_t d;
@@ -1140,6 +1148,7 @@ inline void on_clock_event(lv_event_t *e) {
     d.font = f;
     d.color = lv_obj_get_style_text_color(c->lbl, LV_PART_MAIN);
     auto draw = [&](char ch, int32_t x, int32_t dy, float opa) {
+      if (ch == ' ') return;
       lv_point_t at = {x, lbl.y1 + dy};
       d.opa = (lv_opa_t) lroundf(opa * 255);
       lv_draw_character(layer, &d, &at, (uint8_t) ch);
@@ -1173,18 +1182,18 @@ inline void clock_slide_step(void *var, int32_t v) {
   if (c->from.empty()) return;
   // redraw only the digits that change or move aside: the less to draw, the smoother
   const lv_font_t *f = lv_obj_get_style_text_font(c->lbl, LV_PART_MAIN);
-  std::string to = lv_label_get_text(c->lbl);
+  std::string to = clock_pad(lv_label_get_text(c->lbl));
   int32_t x0[5], x1[5];
-  clock_layout(c->lbl, f, c->from, x0);
-  clock_layout(c->lbl, f, to, x1);
+  clock_layout(c->lbl, f, c->from, to, x0);
+  clock_layout(c->lbl, f, to, c->from, x1);
   lv_area_t a;
   clock_strip(c->lbl, f, &a);
   int32_t m = lv_area_get_height(&a) / 10 + 1, left = INT32_MAX, right = INT32_MIN;
   for (int i = 0; i < 5; i++) {
-    if (c->from[i] == to[i] && x0[i] == x1[i]) continue;
+    if (c->from[i] == to[i] && (to[i] == ' ' || x0[i] == x1[i])) continue;
     left = std::min(left, std::min(x0[i], x1[i]) - m);
-    right = std::max(right, std::max(x0[i] + (int32_t) lv_font_get_glyph_width(f, (uint8_t) c->from[i], 0),
-                                     x1[i] + (int32_t) lv_font_get_glyph_width(f, (uint8_t) to[i], 0)) + m);
+    right = std::max(right, std::max(x0[i] + (c->from[i] == ' ' ? 0 : (int32_t) lv_font_get_glyph_width(f, (uint8_t) c->from[i], 0)),
+                                     x1[i] + (to[i] == ' ' ? 0 : (int32_t) lv_font_get_glyph_width(f, (uint8_t) to[i], 0))) + m);
   }
   a.x1 = left;
   a.x2 = right;
@@ -1195,9 +1204,9 @@ inline void set_clock(SlideClock *c, const std::string &hm) {
   std::string old = lv_label_get_text(c->lbl);
   if (old == hm) return;
   // No slide for the first time shown ("--:--") or on a page that is not on screen.
-  bool slide = old.size() == 5 && hm.size() == 5 && old[0] != '-' && lv_obj_is_visible(c->lbl);
+  bool slide = old.size() >= 4 && hm.size() >= 4 && old[0] != '-' && lv_obj_is_visible(c->lbl);
   lv_anim_delete(c, clock_slide_step);
-  c->from = slide ? old : "";
+  c->from = slide ? clock_pad(old) : "";
   c->pos = 0;
   lv_label_set_text(c->lbl, hm.c_str());
   lv_obj_set_style_text_opa(c->lbl, slide ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
@@ -1484,7 +1493,8 @@ inline std::string page_icon[P_COUNT];
 inline int64_t page_rgb[P_COUNT];  // JSON "color" of the page's icon, -1: the page type's colour
 inline bool list_shown = false;  // the screen list is up
 inline int saver_after_s = 300;
-inline int page_anim_ms = 0;  // JSON "page_animation": "none" (default, instant) or "slide"
+inline int page_anim_ms = 0;  // JSON "page_animation": "slide"
+inline bool page_fade = true;  // JSON "page_animation": "fade" (default); "none" is instant
 inline std::string greeting_name;  // JSON "greeting_name"; empty = no greeting
 inline float brightness_day = 1.0f, brightness_saver = 0.3f, brightness_saver_night = 0.3f;
 inline bool sun_down = false;  // sun.sun is below_horizon (between sunset and sunrise)
@@ -1584,8 +1594,7 @@ inline void render_camera();
 inline void radar_close();
 inline void list_open();
 inline void list_close();
-inline void go(int page, int dir = 0) {
-  if (page < 0 || page >= P_COUNT) return;
+inline void go_now(int page, int dir) {
   if (radar_shown) radar_close();
   if (list_shown) list_close();
   current_page = page;
@@ -1599,12 +1608,66 @@ inline void go(int page, int dir = 0) {
   }
 }
 
+// Fading between pages. The panel redraws too slowly to blend two pages, so the backlight
+// does the fade: it dips to dark, the new page is drawn unseen, and it comes back up.
+static const int FADE_OUT_MS = 80, FADE_IN_MS = 170;             // page to page
+static const int FADE_WAKE_OUT_MS = 150, FADE_WAKE_IN_MS = 400;  // to and from the screensaver
+struct Fade {
+  lv_timer_t *timer = nullptr;
+  int page = -1;  // the page to change to once dark, -1: already changed
+  int dir = 0;
+  bool wake = false;  // the slower fade
+  uint32_t start = 0;
+  float level = 1.0f, from = 1.0f;  // now, and when this half of the fade began
+};
+inline Fade fade;
+
+inline void fade_step(lv_timer_t *) {
+  bool out = fade.page >= 0;
+  int ms = out ? (fade.wake ? FADE_WAKE_OUT_MS : FADE_OUT_MS) : (fade.wake ? FADE_WAKE_IN_MS : FADE_IN_MS);
+  float p = std::min(1.0f, (float) lv_tick_elaps(fade.start) / ms);
+  fade.level = out ? fade.from * (1.0f - p) : p;
+  hooks.fade_level(fade.level);
+  if (p < 1.0f) return;
+  if (out) {
+    int page = fade.page;
+    fade.page = -1;
+    go_now(page, fade.dir);
+    lv_refr_now(nullptr);  // draw all of it before the light comes back
+    fade.start = lv_tick_get();
+  } else {
+    lv_timer_delete(fade.timer);
+    fade.timer = nullptr;
+  }
+}
+
+// The page on screen, or the one a fade is about to show.
+inline int target_page() { return fade.page >= 0 ? fade.page : current_page; }
+
+inline void go(int page, int dir = 0) {
+  if (page < 0 || page >= P_COUNT) return;
+  if (!page_fade || !hooks.fade_level) {
+    go_now(page, dir);
+    return;
+  }
+  if (page == current_page && fade.page < 0 && !radar_shown && !list_shown) return;  // already there
+  bool wake = page == P_SAVER || current_page == P_SAVER;
+  bool under_way = fade.page >= 0;  // still going dark: only the destination changes
+  fade.page = page;
+  fade.dir = dir;
+  if (under_way) return;
+  fade.wake = wake;
+  fade.from = fade.level;
+  fade.start = lv_tick_get();
+  if (fade.timer == nullptr) fade.timer = lv_timer_create(fade_step, 10, nullptr);
+}
+
 inline void swipe(int dir) {  // dir +1: next page, -1: previous
   int n = order.size();
   if (n < 2) return;
   int pos = 0;
   for (int i = 0; i < n; i++)
-    if (order[i] == current_page) pos = i;
+    if (order[i] == target_page()) pos = i;
   pos = (pos + dir + n) % n;
   go(order[pos], dir);
 }
@@ -2544,6 +2607,7 @@ inline void render_clock() {
   auto t = clock_src->now();
   if (!t.is_valid()) return;
   std::string hm = t.strftime("%H:%M");
+  if (hm[0] == '0') hm.erase(0, 1);  // 6:58, not 06:58
   for (auto *c : slide_clocks) set_clock(c, hm);
   // Home: "Wednesday, 16 Dec" when it fits next to the status icons, else "Wed, 16 Dec"
   std::string d = t.strftime("%A, %d %b");
@@ -4074,7 +4138,9 @@ inline bool apply_config(const std::string &text) {
   calendar_entity = str(root["calendar"]);
   saver_after_s = root["screensaver_after"] | 300;
   greeting_name = str(root["greeting_name"]);
-  page_anim_ms = str(root["page_animation"], "none") == "slide" ? 150 : 0;
+  std::string page_anim = str(root["page_animation"], "fade");
+  page_anim_ms = page_anim == "slide" ? 150 : 0;
+  page_fade = page_anim != "slide" && page_anim != "none";
   swipe_pct = std::min(95, std::max(20, (int) (root["swipe_distance"] | 70)));
   brightness_day = (root["brightness"] | 100) / 100.0f;
   brightness_saver = (root["screensaver_brightness"] | 30) / 100.0f;
@@ -4307,7 +4373,7 @@ inline void boot(const std::string &config_url) {
     lv_label_set_long_mode(status_lbl, LV_LABEL_LONG_MODE_WRAP);
   }
   render_all();
-  go(order[0]);
+  go_now(order[0], 0);
 }
 
 }  // namespace bs
