@@ -80,6 +80,7 @@ struct Hooks {
   std::function<void()> fetch_calendar;
   std::function<void()> fetch_forecast;
   std::function<void(float)> set_backlight;  // 0..1
+  std::function<void(float)> fade_level;     // 0..1 on top of the backlight, while a page fades
   std::function<void(int)> set_rotation;
   std::function<void(const std::string &, const std::string &)> select_option;  // entity, option
   std::function<void(const std::string &, double, double)> fetch_radar;          // base map url, lat, lon
@@ -1492,7 +1493,8 @@ inline std::string page_icon[P_COUNT];
 inline int64_t page_rgb[P_COUNT];  // JSON "color" of the page's icon, -1: the page type's colour
 inline bool list_shown = false;  // the screen list is up
 inline int saver_after_s = 300;
-inline int page_anim_ms = 0;  // JSON "page_animation": "none" (default, instant) or "slide"
+inline int page_anim_ms = 0;  // JSON "page_animation": "slide"
+inline bool page_fade = true;  // JSON "page_animation": "fade" (default); "none" is instant
 inline std::string greeting_name;  // JSON "greeting_name"; empty = no greeting
 inline float brightness_day = 1.0f, brightness_saver = 0.3f, brightness_saver_night = 0.3f;
 inline bool sun_down = false;  // sun.sun is below_horizon (between sunset and sunrise)
@@ -1592,8 +1594,7 @@ inline void render_camera();
 inline void radar_close();
 inline void list_open();
 inline void list_close();
-inline void go(int page, int dir = 0) {
-  if (page < 0 || page >= P_COUNT) return;
+inline void go_now(int page, int dir) {
   if (radar_shown) radar_close();
   if (list_shown) list_close();
   current_page = page;
@@ -1607,12 +1608,66 @@ inline void go(int page, int dir = 0) {
   }
 }
 
+// Fading between pages. The panel redraws too slowly to blend two pages, so the backlight
+// does the fade: it dips to dark, the new page is drawn unseen, and it comes back up.
+static const int FADE_OUT_MS = 80, FADE_IN_MS = 170;             // page to page
+static const int FADE_WAKE_OUT_MS = 150, FADE_WAKE_IN_MS = 400;  // to and from the screensaver
+struct Fade {
+  lv_timer_t *timer = nullptr;
+  int page = -1;  // the page to change to once dark, -1: already changed
+  int dir = 0;
+  bool wake = false;  // the slower fade
+  uint32_t start = 0;
+  float level = 1.0f, from = 1.0f;  // now, and when this half of the fade began
+};
+inline Fade fade;
+
+inline void fade_step(lv_timer_t *) {
+  bool out = fade.page >= 0;
+  int ms = out ? (fade.wake ? FADE_WAKE_OUT_MS : FADE_OUT_MS) : (fade.wake ? FADE_WAKE_IN_MS : FADE_IN_MS);
+  float p = std::min(1.0f, (float) lv_tick_elaps(fade.start) / ms);
+  fade.level = out ? fade.from * (1.0f - p) : p;
+  hooks.fade_level(fade.level);
+  if (p < 1.0f) return;
+  if (out) {
+    int page = fade.page;
+    fade.page = -1;
+    go_now(page, fade.dir);
+    lv_refr_now(nullptr);  // draw all of it before the light comes back
+    fade.start = lv_tick_get();
+  } else {
+    lv_timer_delete(fade.timer);
+    fade.timer = nullptr;
+  }
+}
+
+// The page on screen, or the one a fade is about to show.
+inline int target_page() { return fade.page >= 0 ? fade.page : current_page; }
+
+inline void go(int page, int dir = 0) {
+  if (page < 0 || page >= P_COUNT) return;
+  if (!page_fade || !hooks.fade_level) {
+    go_now(page, dir);
+    return;
+  }
+  if (page == current_page && fade.page < 0 && !radar_shown && !list_shown) return;  // already there
+  bool wake = page == P_SAVER || current_page == P_SAVER;
+  bool under_way = fade.page >= 0;  // still going dark: only the destination changes
+  fade.page = page;
+  fade.dir = dir;
+  if (under_way) return;
+  fade.wake = wake;
+  fade.from = fade.level;
+  fade.start = lv_tick_get();
+  if (fade.timer == nullptr) fade.timer = lv_timer_create(fade_step, 10, nullptr);
+}
+
 inline void swipe(int dir) {  // dir +1: next page, -1: previous
   int n = order.size();
   if (n < 2) return;
   int pos = 0;
   for (int i = 0; i < n; i++)
-    if (order[i] == current_page) pos = i;
+    if (order[i] == target_page()) pos = i;
   pos = (pos + dir + n) % n;
   go(order[pos], dir);
 }
@@ -4083,7 +4138,9 @@ inline bool apply_config(const std::string &text) {
   calendar_entity = str(root["calendar"]);
   saver_after_s = root["screensaver_after"] | 300;
   greeting_name = str(root["greeting_name"]);
-  page_anim_ms = str(root["page_animation"], "none") == "slide" ? 150 : 0;
+  std::string page_anim = str(root["page_animation"], "fade");
+  page_anim_ms = page_anim == "slide" ? 150 : 0;
+  page_fade = page_anim != "slide" && page_anim != "none";
   swipe_pct = std::min(95, std::max(20, (int) (root["swipe_distance"] | 70)));
   brightness_day = (root["brightness"] | 100) / 100.0f;
   brightness_saver = (root["screensaver_brightness"] | 30) / 100.0f;
@@ -4316,7 +4373,7 @@ inline void boot(const std::string &config_url) {
     lv_label_set_long_mode(status_lbl, LV_LABEL_LONG_MODE_WRAP);
   }
   render_all();
-  go(order[0]);
+  go_now(order[0], 0);
 }
 
 }  // namespace bs
